@@ -89,5 +89,52 @@ export const STAR_TILE_BG_PADDING = 4; // px — подложка шире зв�
 export const WIN_STARS_OFFSET_Y = 46; // px — отступ ряда звёзд победного экрана от заголовка
 export const WIN_STARS_TEXT_OFFSET_Y = 28; // px — отступ текста «N/M» под рядом звёзд
 
+// --- Match-3 (экспериментальный геймплей, ветка match-3-test) ---
+// Палитра цветных мячей: цвет k-го цветного броска = палитра[k % длина].
+export const MATCH3_PALETTE = [0xef4444, 0x22c55e, 0x3b82f6, 0xfacc15, 0xa855f7];
+// Цветные мячи заметно крупнее баскетбольного (BALL_RADIUS = 18), чтобы
+// не пролезать в зазор воронки и в кольцо (диаметр 52 против зазора 44).
+export const COLOR_BALL_RADIUS = 26;
+export const COLOR_BALL_RESTITUTION = 0.5;
+export const COLOR_BALL_FRICTION = 0.6;
+export const MATCH3_MIN_MATCH = 3; // минимум мячей одного цвета для срабатывания match
+export const MATCH3_HIGHLIGHT_MS = 1000; // подсветка перед исчезновением, мс
+export const MATCH3_INITIAL_BALLS = 8; // стартовое число цветных мячей в стакане
+export const MATCH3_FUNNEL_GAP = 44; // зазор воронки = внутренний проём кольца
+export const MATCH3_CUP_LEFT_X = 560; // левая внутренняя стенка стакана
+export const MATCH3_CUP_RIGHT_X = 900; // правая внутренняя стенка стакана
+export const MATCH3_CUP_TOP_Y = 140; // верхняя кромка стакана (открыт сверху); опущена ниже
+export const MATCH3_CUP_FUNNEL_Y = 380; // низ прямых стен стакана, начало воронки
+export const MATCH3_CUP_WALL_THICKNESS = 14; // толщина стен стакана и воронки
+export const MATCH3_HOOP_RING_X = 730; // центр кольца = центр зазора воронки
+// Верхняя кромка кольца. К ней же сходится воронка (тоннель) стакана,
+// поэтому её сдвиг вниз одновременно опускает корзину и удлиняет тоннель.
+export const MATCH3_HOOP_RING_Y = 490;
+export const MATCH3_HOOP_HALF_SIZE = 28; // половина ширины кольца
+export const MATCH3_HOOP_BAR = 6; // толщина брусков кольца
+export const MATCH3_ZONE = { x: 40, y: 40, width: 480, height: 466 }; // зона управления
+export const MATCH3_SPAWN = { x: 300, y: 293 }; // точка спавна метателя
+export const MATCH3_PARTICLE_COUNT = 14; // число частиц при исчезновении мяча
+export const MATCH3_PARTICLE_LIFETIME = 500; // время жизни частиц, мс
+export const MATCH3_PARTICLE_RADIUS = 4; // радиус частицы-кружка, px
+
+// Допуск «близости» мячей одного цвета, px: мячи считаются соединёнными,
+// если расстояние между центрами ≤ r1 + r2 + допуск. Значение читается сценой
+// каждый кадр, поэтому его можно менять в рантайме (UI-слайдер). При
+// COLOR_BALL_RADIUS = 26 диаметр 52; допуск 8 px ≈ 15% радиуса — прощает
+// мелкие зазоры между покоящимися мячами, не склеивая далёкие.
+export let MATCH3_CLOSE_TOLERANCE = 8;
+/** Границы допуска для UI-слайдера, px (переиспользуются слайдером). */
+export const MATCH3_CLOSE_TOLERANCE_MIN = 0;
+export const MATCH3_CLOSE_TOLERANCE_MAX = 40;
+
+/** Задаёт допуск близости с ограничением по диапазону [MIN, MAX]. */
+export function setMatch3CloseTolerance(value: number): void {
+  MATCH3_CLOSE_TOLERANCE = Math.min(
+    MATCH3_CLOSE_TOLERANCE_MAX,
+    Math.max(MATCH3_CLOSE_TOLERANCE_MIN, value),
+  );
+}
+
 // Типы уровней (ControlZone, HoopConfig, WallConfig, LevelConfig) и массив LEVELS
 // живут в levels.ts — здесь только числовые параметры физики и геометрии.
