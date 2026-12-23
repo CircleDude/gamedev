@@ -48,6 +48,17 @@ interface CollisionPairLike {
 type BallBody = Phaser.GameObjects.Sprite & { body: MatterBodyLike };
 
 /**
+ * Опциональная настройка метателя (используется match-3): радиус тела,
+ * собственная текстура мяча и цвет резинки. Без аргументов поведение
+ * идентично прежнему (радиус BALL_RADIUS, текстура скина).
+ */
+export interface BallOptions {
+  radius?: number;
+  textureKey?: string;
+  edgeColor?: number;
+}
+
+/**
  * Модуль MatterJS в Phaser 4 доступен в рантайме как Phaser.Physics.Matter.Matter.
  * ВАЖНО: в рантайме setPosition/setVelocity принимают вектор {x, y},
  * хотя типы Phaser 4 ошибочно описывают три аргумента — поэтому каст.
@@ -101,6 +112,10 @@ export class Ball {
   private readonly onLaunch?: () => void;
   /** Текущий скин — резинка рисуется в его цветах. */
   private readonly skin: BallSkin;
+  /** Радиус физического тела (по умолчанию BALL_RADIUS). */
+  private readonly radius: number;
+  /** Цвет резинки (по умолчанию — контур скина). */
+  private bandColor: number;
   /** Кулак-спрайт: тот же depth, что у резинки, но добавлен после неё. */
   private readonly fist: Phaser.GameObjects.Image;
 
@@ -135,6 +150,12 @@ export class Ball {
     this.release();
   };
 
+  // Обработчики ввода хранятся ссылками, чтобы снять их в destroy().
+  private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => this.tryGrab(pointer);
+  private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => this.onDrag(pointer);
+  private readonly onPointerUp = (): void => this.release();
+  private readonly onPointerUpOutside = (): void => this.release();
+
   // Стрелка запуска: дальний конец зафиксирован в мире при запуске, основание
   // следует за центром мяча; исчезает по длине ≤ радиуса мяча или по таймауту.
   private arrowTipX = 0;
@@ -157,21 +178,26 @@ export class Ball {
     grabGuard?: (x: number, y: number) => boolean,
     onGrab?: () => void,
     onLaunch?: () => void,
+    options?: BallOptions,
   ) {
     this.scene = scene;
     this.zone = zone;
     this.grabGuard = grabGuard;
     this.onGrab = onGrab;
     this.onLaunch = onLaunch;
+    this.radius = options?.radius ?? BALL_RADIUS;
 
     const skinId = (scene.registry.get('ballSkin') as string | undefined) ?? BALL_SKINS[0].id;
     this.skin = getBallSkin(skinId);
-    const textureKey = ensureBallTexture(scene, this.skin);
+    // Метатель match-3 может задать собственную текстуру (однотонный мяч) —
+    // тогда скин нужен только как источник цвета резинки.
+    const textureKey = options?.textureKey ?? ensureBallTexture(scene, this.skin);
+    this.bandColor = options?.edgeColor ?? this.skin.edge;
 
     this.bodySprite = scene.add.sprite(x, y, textureKey) as BallBody;
 
     scene.matter.add.gameObject(this.bodySprite, {
-      shape: { type: 'circle', radius: BALL_RADIUS },
+      shape: { type: 'circle', radius: this.radius },
       restitution: BALL_RESTITUTION,
       friction: BALL_FRICTION,
       frictionAir: BALL_FRICTION_AIR,
@@ -192,11 +218,11 @@ export class Ball {
     // Отображаемая ширина — FIST_SIZE, высота пропорциональна текстуре.
     this.fist.setScale(FIST_SIZE / this.fist.width);
 
-    scene.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.tryGrab(pointer));
-    scene.input.on('pointermove', (pointer: Phaser.Input.Pointer) => this.onDrag(pointer));
-    scene.input.on('pointerup', () => this.release());
+    scene.input.on('pointerdown', this.onPointerDown);
+    scene.input.on('pointermove', this.onPointerMove);
+    scene.input.on('pointerup', this.onPointerUp);
     // Отпускание рогатки за пределами canvas (курсор вышел за игровое поле).
-    scene.input.on('pointerupoutside', () => this.release());
+    scene.input.on('pointerupoutside', this.onPointerUpOutside);
     scene.matter.world.on('collisionstart', this.onCollisionStart, this);
 
     // ВАЖНО: ссылку на мир берём заранее — при shutdown `scene.matter` уже null,
@@ -236,6 +262,17 @@ export class Ball {
     return this.bodySprite.body.velocity.y;
   }
 
+  /** Скорость тела в px/тик (для передачи импульса свободному мячу в match-3). */
+  getVelocity(): { x: number; y: number } {
+    return { x: this.bodySprite.body.velocity.x, y: this.bodySprite.body.velocity.y };
+  }
+
+  /** Меняет текстуру видимого мяча и цвет резинки (смена цвета метателя match-3). */
+  setProjectileTexture(textureKey: string, edgeColor: number): void {
+    this.ballImage.setTexture(textureKey);
+    this.bandColor = edgeColor;
+  }
+
   getSpeed(): number {
     return this.bodySprite.body.speed;
   }
@@ -261,6 +298,30 @@ export class Ball {
     }
   }
 
+  /**
+   * Полностью удаляет метатель: тело из мира, видимые объекты и обработчики
+   * ввода. Нужно для замены метателя при переходе фаз match-3 (радиус тела
+   * фиксируется при создании, поэтому меняется пересозданием).
+   */
+  destroy(): void {
+    this.detachWindowDrag();
+    this.scene.input.off('pointerdown', this.onPointerDown);
+    this.scene.input.off('pointermove', this.onPointerMove);
+    this.scene.input.off('pointerup', this.onPointerUp);
+    this.scene.input.off('pointerupoutside', this.onPointerUpOutside);
+    const world = this.scene.matter.world as unknown as {
+      off(event: string, fn: unknown, context?: unknown): void;
+      remove(body: unknown): void;
+    };
+    world.off('collisionstart', this.onCollisionStart, this);
+    world.remove(this.bodySprite.body);
+    this.bodySprite.destroy();
+    this.ballImage.destroy();
+    this.view.destroy();
+    this.band.destroy();
+    this.fist.destroy();
+  }
+
   private tryGrab(pointer: Phaser.Input.Pointer): void {
     if (this.paused || this.grabbed || this.launching) return;
     if (!pointer.leftButtonDown()) return;
@@ -272,10 +333,10 @@ export class Ball {
     // Мяч появляется там, где курсор (с ограничением по зоне и полу)
     const x = Phaser.Math.Clamp(
       pointer.worldX,
-      this.zone.x + BALL_RADIUS,
-      this.zone.x + this.zone.width - BALL_RADIUS,
+      this.zone.x + this.radius,
+      this.zone.x + this.zone.width - this.radius,
     );
-    const y = Phaser.Math.Clamp(pointer.worldY, this.zone.y + BALL_RADIUS, FLOOR_Y - BALL_RADIUS);
+    const y = Phaser.Math.Clamp(pointer.worldY, this.zone.y + this.radius, FLOOR_Y - this.radius);
     Matter.Body.setStatic(this.bodySprite.body, false);
     Matter.Body.setPosition(this.bodySprite.body, { x, y });
     Matter.Body.setVelocity(this.bodySprite.body, { x: 0, y: 0 });
@@ -561,11 +622,11 @@ export class Ball {
     const gripBx = fistX - nx * FIST_GRIP;
     const gripBy = fistY - ny * FIST_GRIP;
 
-    g.lineStyle(BAND_WIDTH, this.skin.edge, 1);
+    g.lineStyle(BAND_WIDTH, this.bandColor, 1);
     g.lineBetween(tipAx, tipAy, gripAx, gripAy);
     g.lineBetween(tipBx, tipBy, gripBx, gripBy);
     // Закруглённые концы резинки.
-    g.fillStyle(this.skin.edge, 1);
+    g.fillStyle(this.bandColor, 1);
     g.fillCircle(tipAx, tipAy, BAND_WIDTH / 2);
     g.fillCircle(tipBx, tipBy, BAND_WIDTH / 2);
     g.fillCircle(gripAx, gripAy, BAND_WIDTH / 2);
@@ -604,7 +665,7 @@ export class Ball {
     const bx = this.bodySprite.body.position.x;
     const by = this.bodySprite.body.position.y;
     const len = Math.hypot(this.arrowTipX - bx, this.arrowTipY - by);
-    if (len <= BALL_RADIUS - 3 || this.arrowTimer <= 0) {
+    if (len <= this.radius - 3 || this.arrowTimer <= 0) {
       this.arrowTimer = 0;
       this.clearBand();
       return;

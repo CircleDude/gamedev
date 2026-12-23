@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { Ball } from './Ball';
 import { ColorBall } from './ColorBall';
 import { Hoop } from './Hoop';
 import { BALL_SKINS, ensureBallTexture, ensureSolidBallTexture, getBallSkin } from './ballSkins';
@@ -8,6 +7,7 @@ import {
   BALL_RESTING_THRESH,
   COLOR_BALL_RADIUS,
   GRAVITY_Y,
+  MATCH3_AIM_Y,
   MATCH3_CLOSE_TOLERANCE,
   MATCH3_CLOSE_TOLERANCE_MAX,
   MATCH3_CLOSE_TOLERANCE_MIN,
@@ -28,14 +28,11 @@ import {
   MATCH3_PARTICLE_COUNT,
   MATCH3_PARTICLE_LIFETIME,
   MATCH3_PARTICLE_RADIUS,
-  MATCH3_SPAWN,
-  MATCH3_ZONE,
+  MATCH3_TUNNEL_TOP_Y,
   WALL_COLOR,
   WALL_EDGE_COLOR,
   WALL_FRICTION,
   WALL_RESTITUTION,
-  ZONE_ALPHA,
-  ZONE_COLOR,
   setMatch3CloseTolerance,
 } from './constants';
 import type { HoopConfig } from './levels';
@@ -43,7 +40,7 @@ import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './ma
 import { createArenaBounds } from './arena';
 import { ToleranceSlider } from './ui/ToleranceSlider';
 
-/** Кольцо на дне воронки: зазор совпадает с внутренним проёмом кольца. */
+/** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
 const MATCH3_HOOP: HoopConfig = {
   ringX: MATCH3_HOOP_RING_X,
   ringY: MATCH3_HOOP_RING_Y,
@@ -63,17 +60,17 @@ type Match3Phase = 'basketball' | 'color';
  * Экспериментальная сцена match-3 на существующей физике Matter.
  *
  * Композиция готовых модулей: границы арены (arena.ts), существующий Hoop,
- * ручной шаг физики (matterStep.ts), метатель Ball. Сверху — «стакан» с
- * воронкой на дне, наполненный цветными мячами (ColorBall). Игрок кидает
- * баскетбольный мяч в стакан; после попадания фаза переключается на цветные
- * броски, а близкие мячи одного цвета (3+) подсвечиваются и исчезают.
+ * ручной шаг физики (matterStep.ts), цветные мячи ColorBall. По центру экрана —
+ * «стакан» с воронкой на дне, наполненный цветными мячами. Над стаканом
+ * висит мяч-прицел: он следует за курсором по горизонтали в пределах ширины
+ * стакана и падает вниз по пробелу или ЛКМ. Близкие мячи одного цвета (3+)
+ * подсвечиваются и исчезают.
  *
  * Старые сцены (меню, уровни) не удалены — они просто не автостартуют,
  * т.к. Match3Scene поставлена первой в config.ts.
  */
 export class Match3Scene extends Phaser.Scene {
   private phase: Match3Phase = 'basketball';
-  private thrower!: Ball;
   private hoop!: Hoop;
 
   /** Цветные мячи стакана (участники match-3). */
@@ -85,6 +82,8 @@ export class Match3Scene extends Phaser.Scene {
   private bodyMap = new Map<number, ColorBall>();
   /** Рёбра «близости» между цветными мячами (id тел); перестраиваются за кадр. */
   private adjacency = new Map<number, Set<number>>();
+  /** Дедлайны исчезновения помеченных мячей (id тела → время scene.now). */
+  private pendingRemoval = new Map<number, number>();
 
   private colorThrowIndex = 0;
   private basketballTextureKey = '';
@@ -92,11 +91,33 @@ export class Match3Scene extends Phaser.Scene {
   private particleTextureKey = '';
   private colorTextureKeys: string[] = [];
 
+  /** Мяч-прицел над стаканом: визуальный образ следующего мяча. */
+  private aimImage!: Phaser.GameObjects.Image;
+  /** Текущий x мяча-прицела (ограничен шириной стакана). */
+  private aimX = 0;
+  /** Радиус следующего мяча (зависит от фазы). */
+  private aimRadius = BALL_RADIUS;
+
   /** Слой соединительных линий близких мячей одного цвета (перерисовка за кадр). */
   private matchLines!: Phaser.GameObjects.Graphics;
 
   /** Тестовый слайдер допуска близости (см. createToleranceSlider). */
   private toleranceSlider?: ToleranceSlider;
+
+  // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
+  private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
+    if (!pointer.leftButtonDown()) return;
+    // Клик по открытой панели тест-слайдера не должен ронять мяч.
+    if (
+      this.toleranceSlider?.isVisible() &&
+      this.toleranceSlider.containsPoint(pointer.worldX, pointer.worldY)
+    ) {
+      return;
+    }
+    this.dropAimBall();
+  };
+  /** Пробел — сбросить мяч-прицел в стакан. */
+  private readonly onDropKey = (): void => this.dropAimBall();
 
   /** Показать/скрыть тестовый слайдер допуска (клавиша T). */
   private readonly onToggleToleranceSlider = (): void => {
@@ -109,11 +130,6 @@ export class Match3Scene extends Phaser.Scene {
     super('Match3Scene');
   }
 
-  preload(): void {
-    // Спрайт кулака рогатки (общий с GameScene).
-    this.load.image('fist', 'fist.png');
-  }
-
   create(): void {
     // Сцена может перезапускаться — сбрасываем состояние.
     this.phase = 'basketball';
@@ -122,6 +138,7 @@ export class Match3Scene extends Phaser.Scene {
     this.freeBasketballs = [];
     this.bodyMap = new Map();
     this.adjacency = new Map();
+    this.pendingRemoval = new Map();
 
     // Один Graphics-слой для соединительных линий близких мячей;
     // очищается и перерисовывается каждый кадр (см. updateCloseLinks).
@@ -157,25 +174,26 @@ export class Match3Scene extends Phaser.Scene {
     this.hoop = new Hoop(this, MATCH3_HOOP);
     this.hoop.reset();
 
-    this.createZoneVisual();
     this.spawnInitialBalls();
-    this.createThrower();
+    this.createAimBall();
     this.createHint();
     this.createToleranceSlider();
+    this.setupInput();
   }
 
   update(_time: number, delta: number): void {
     stepMatterWorld(this, delta);
-    this.thrower.update(delta);
     for (const ball of this.liveBalls) {
       ball.update(delta);
     }
     for (const ball of this.freeBasketballs) {
       ball.update(delta);
     }
+    this.updateAimPosition();
     this.hoop.update(delta);
     this.checkBasketballInCup();
     this.updateCloseLinks();
+    this.processPendingRemovals();
     this.runMatchDetection();
   }
 
@@ -189,12 +207,17 @@ export class Match3Scene extends Phaser.Scene {
     this.addWall(MATCH3_CUP_LEFT_X - t / 2, cupMidY, t, cupLen);
     this.addWall(MATCH3_CUP_RIGHT_X + t / 2, cupMidY, t, cupLen);
 
-    // Воронка: внутренние кромки от нижних углов стакана к зазору над кольцом.
+    // Воронка: внутренние кромки от нижних углов стакана к зазору над тоннелем.
     const gapLeftX = MATCH3_HOOP_RING_X - MATCH3_FUNNEL_GAP / 2;
     const gapRightX = MATCH3_HOOP_RING_X + MATCH3_FUNNEL_GAP / 2;
-    const gapY = MATCH3_HOOP_RING_Y;
-    this.addFunnelWall(MATCH3_CUP_LEFT_X, MATCH3_CUP_FUNNEL_Y, gapLeftX, gapY, 1);
-    this.addFunnelWall(MATCH3_CUP_RIGHT_X, MATCH3_CUP_FUNNEL_Y, gapRightX, gapY, -1);
+    this.addFunnelWall(MATCH3_CUP_LEFT_X, MATCH3_CUP_FUNNEL_Y, gapLeftX, MATCH3_TUNNEL_TOP_Y, 1);
+    this.addFunnelWall(MATCH3_CUP_RIGHT_X, MATCH3_CUP_FUNNEL_Y, gapRightX, MATCH3_TUNNEL_TOP_Y, -1);
+
+    // Тоннель из стенок: вертикально от зазора воронки к верхней кромке корзины.
+    const tunnelLen = MATCH3_HOOP_RING_Y - MATCH3_TUNNEL_TOP_Y;
+    const tunnelMidY = (MATCH3_TUNNEL_TOP_Y + MATCH3_HOOP_RING_Y) / 2;
+    this.addWall(gapLeftX - t / 2, tunnelMidY, t, tunnelLen);
+    this.addWall(gapRightX + t / 2, tunnelMidY, t, tunnelLen);
   }
 
   /** Вертикальная статическая стена + визуал в стиле стен арены. */
@@ -248,7 +271,7 @@ export class Match3Scene extends Phaser.Scene {
       .setRotation(angle);
   }
 
-  // --- Наполнение стакана и метатель ---
+  // --- Наполнение стакана ---
 
   private spawnInitialBalls(): void {
     const spacing = COLOR_BALL_RADIUS * 2 + MATCH3_SPAWN_GAP;
@@ -275,69 +298,79 @@ export class Match3Scene extends Phaser.Scene {
     }
   }
 
-  private createThrower(): void {
-    // Первый метатель — баскетбольный мяч (радиус BALL_RADIUS, текстура скина).
-    this.thrower = new Ball(
-      this,
-      MATCH3_SPAWN.x,
-      MATCH3_SPAWN.y,
-      MATCH3_ZONE,
-      undefined,
-      undefined,
-      this.onThrowerLaunch,
-    );
+  // --- Мяч-прицел и сброс в стакан ---
+
+  private createAimBall(): void {
+    this.aimImage = this.add.image(0, MATCH3_AIM_Y, this.basketballTextureKey);
+    this.aimX = (MATCH3_CUP_LEFT_X + MATCH3_CUP_RIGHT_X) / 2;
+    this.refreshAimBall();
+    this.aimImage.setPosition(this.aimX, MATCH3_AIM_Y);
   }
 
-  /** Бросок метателя: создаёт свободный мяч и сбрасывает метатель в зону. */
-  private readonly onThrowerLaunch = (): void => {
-    const x = this.thrower.getX();
-    const y = this.thrower.getY();
-    const velocity = this.thrower.getVelocity();
+  /** Обновляет вид мяча-прицела под текущую фазу (текстура и радиус). */
+  private refreshAimBall(): void {
+    if (this.phase === 'basketball') {
+      this.aimRadius = BALL_RADIUS;
+      this.aimImage.setTexture(this.basketballTextureKey);
+      return;
+    }
+    this.aimRadius = COLOR_BALL_RADIUS;
+    const index = this.colorThrowIndex % MATCH3_PALETTE.length;
+    this.aimImage.setTexture(this.colorTextureKeys[index]);
+  }
 
+  /** Двигает мяч-прицел за курсором по горизонтали в пределах ширины стакана. */
+  private updateAimPosition(): void {
+    const minX = MATCH3_CUP_LEFT_X + this.aimRadius;
+    const maxX = MATCH3_CUP_RIGHT_X - this.aimRadius;
+    this.aimX = Phaser.Math.Clamp(this.input.activePointer.worldX, minX, maxX);
+    this.aimImage.setPosition(this.aimX, MATCH3_AIM_Y);
+  }
+
+  /**
+   * Сбрасывает мяч-прицел в стакан: создаёт физический мяч над стаканом
+   * (дальше он падает под действием гравитации) и готовит следующий прицел.
+   */
+  private dropAimBall(): void {
     if (this.phase === 'basketball') {
       const ball = new ColorBall(
         this,
-        x,
-        y,
+        this.aimX,
+        MATCH3_AIM_Y,
         this.basketballTextureKey,
         this.highlightTextureKey,
         -1,
         BALL_RADIUS,
       );
-      ball.setVelocity(velocity.x, velocity.y);
       this.freeBasketballs.push(ball);
-      this.thrower.reset(MATCH3_SPAWN.x, MATCH3_SPAWN.y);
-      return;
+    } else {
+      const index = this.colorThrowIndex % MATCH3_PALETTE.length;
+      const ball = new ColorBall(
+        this,
+        this.aimX,
+        MATCH3_AIM_Y,
+        this.colorTextureKeys[index],
+        this.highlightTextureKey,
+        index,
+        COLOR_BALL_RADIUS,
+      );
+      this.liveBalls.push(ball);
+      this.bodyMap.set(ball.getBodyId(), ball);
+      this.colorThrowIndex += 1;
     }
+    // Новый прицел. В фазе basketball он остаётся баскетбольным до попадания.
+    this.refreshAimBall();
+  }
 
-    const colorIndex = this.colorThrowIndex % MATCH3_PALETTE.length;
-    const ball = new ColorBall(
-      this,
-      x,
-      y,
-      this.colorTextureKeys[colorIndex],
-      this.highlightTextureKey,
-      colorIndex,
-      COLOR_BALL_RADIUS,
-    );
-    ball.setVelocity(velocity.x, velocity.y);
-    this.liveBalls.push(ball);
-    this.bodyMap.set(ball.getBodyId(), ball);
-
-    // Следующий цвет — циклический перебор палитры.
-    this.colorThrowIndex += 1;
-    const nextIndex = this.colorThrowIndex % MATCH3_PALETTE.length;
-    this.thrower.setProjectileTexture(this.colorTextureKeys[nextIndex], this.paletteEdge(nextIndex));
-    this.thrower.reset(MATCH3_SPAWN.x, MATCH3_SPAWN.y);
-  };
-
-  /** Затемнённый контур цвета палитры (для резинки/контура метателя). */
-  private paletteEdge(index: number): number {
-    const color = MATCH3_PALETTE[index];
-    const r = Math.round(((color >> 16) & 0xff) * 0.55);
-    const g = Math.round(((color >> 8) & 0xff) * 0.55);
-    const b = Math.round((color & 0xff) * 0.55);
-    return (r << 16) | (g << 8) | b;
+  /** Пробел и ЛКМ — сброс мяча; обработчики снимаются при shutdown сцены. */
+  private setupInput(): void {
+    this.input.on('pointerdown', this.onPointerDown);
+    const keyboard = this.input.keyboard;
+    keyboard?.on('keydown-SPACE', this.onDropKey);
+    this.events.once('shutdown', () => {
+      this.input.off('pointerdown', this.onPointerDown);
+      keyboard?.off('keydown-SPACE', this.onDropKey);
+    });
   }
 
   // --- Переключение фазы ---
@@ -363,23 +396,7 @@ export class Match3Scene extends Phaser.Scene {
   private switchToColorPhase(): void {
     this.phase = 'color';
     this.colorThrowIndex = 0;
-    // Метатель меняет радиус — тело Matter фиксирует радиус при создании,
-    // поэтому пересоздаём метатель под цветной мяч.
-    this.thrower.destroy();
-    this.thrower = new Ball(
-      this,
-      MATCH3_SPAWN.x,
-      MATCH3_SPAWN.y,
-      MATCH3_ZONE,
-      undefined,
-      undefined,
-      this.onThrowerLaunch,
-      {
-        radius: COLOR_BALL_RADIUS,
-        textureKey: this.colorTextureKeys[0],
-        edgeColor: this.paletteEdge(0),
-      },
-    );
+    this.refreshAimBall();
   }
 
   // --- Match-3 ---
@@ -398,12 +415,14 @@ export class Match3Scene extends Phaser.Scene {
     this.matchLines.clear();
 
     const balls = this.liveBalls;
+    // В граф входят и уже помеченные (matched) мячи: пока группа подсвечена и
+    // ждёт удаления, подошедшие мячи того же цвета должны к ней присоединяться,
+    // чтобы вся группа из 3+ исчезла целиком.
     for (let i = 0; i < balls.length; i++) {
       const a = balls[i];
-      if (a.matched) continue;
       for (let j = i + 1; j < balls.length; j++) {
         const b = balls[j];
-        if (b.matched || b.colorIndex !== a.colorIndex) continue;
+        if (b.colorIndex !== a.colorIndex) continue;
         const threshold = a.radius + b.radius + MATCH3_CLOSE_TOLERANCE;
         const dx = a.getX() - b.getX();
         const dy = a.getY() - b.getY();
@@ -424,16 +443,37 @@ export class Match3Scene extends Phaser.Scene {
     }
   }
 
-  /** Ищет компоненты связности одного цвета и запускает match при размере ≥ 3. */
+  /**
+   * Ищет компоненты связности одного цвета и назначает всей группе единый
+   * дедлайн исчезновения. Порог «>= 3»: исчезает ЛЮБАЯ связная группа из 3 и
+   * более мячей одного цвета, а не только ровно три.
+   */
   private runMatchDetection(): void {
     const visited = new Set<number>();
     for (const ball of this.liveBalls) {
-      if (ball.matched || ball.colorIndex < 0) continue;
+      if (ball.colorIndex < 0) continue;
       const id = ball.getBodyId();
       if (visited.has(id)) continue;
       const component = this.collectComponent(ball, visited);
-      if (component.length >= MATCH3_MIN_MATCH) {
-        this.onMatch(component);
+      if (component.length < MATCH3_MIN_MATCH) continue;
+
+      // Единый дедлайн на всю группу: самое раннее уже запланированное время,
+      // иначе — now + подсветка. Присоединившийся мяч исчезает одновременно с
+      // остальными, а при слиянии двух помеченных групп они синхронизируются
+      // по более раннему времени.
+      let target = Number.POSITIVE_INFINITY;
+      for (const b of component) {
+        const t = this.pendingRemoval.get(b.getBodyId());
+        if (t !== undefined && t < target) target = t;
+      }
+      if (!Number.isFinite(target)) target = this.time.now + MATCH3_HIGHLIGHT_MS;
+
+      for (const b of component) {
+        if (!b.matched) {
+          b.matched = true;
+          b.setHighlight(true);
+        }
+        this.pendingRemoval.set(b.getBodyId(), target);
       }
     }
   }
@@ -451,7 +491,7 @@ export class Match3Scene extends Phaser.Scene {
       for (const neighborId of neighbors) {
         if (visited.has(neighborId)) continue;
         const neighbor = this.bodyMap.get(neighborId);
-        if (!neighbor || neighbor.matched || neighbor.colorIndex !== start.colorIndex) continue;
+        if (!neighbor || neighbor.colorIndex !== start.colorIndex) continue;
         visited.add(neighborId);
         stack.push(neighbor);
       }
@@ -459,22 +499,33 @@ export class Match3Scene extends Phaser.Scene {
     return component;
   }
 
-  private onMatch(component: ColorBall[]): void {
-    for (const ball of component) {
-      ball.matched = true;
-      ball.setHighlight(true);
+  /**
+   * Удаляет помеченные мячи, чей дедлайн наступил. Проверка не зависит от
+   * текущей близости мячей: раз помеченный мяч исчезнет в любом случае.
+   */
+  private processPendingRemovals(): void {
+    const now = this.time.now;
+    let due: ColorBall[] | null = null;
+    for (const [id, time] of this.pendingRemoval) {
+      if (time > now) continue;
+      this.pendingRemoval.delete(id);
+      const ball = this.bodyMap.get(id);
+      if (!ball) continue;
+      if (!due) due = [];
+      due.push(ball);
     }
-    this.time.delayedCall(MATCH3_HIGHLIGHT_MS, () => this.removeBalls(component));
+    if (due) this.removeBalls(due);
   }
 
-  private removeBalls(component: ColorBall[]): void {
+  private removeBalls(balls: ColorBall[]): void {
     // id тел собираем заранее: после destroy() Phaser обнуляет gameObject.body,
     // и обращение к getBodyId() после удаления привело бы к ошибке.
-    const ids = component.map((ball) => ball.getBodyId());
-    for (let i = 0; i < component.length; i++) {
-      const ball = component[i];
+    const ids = balls.map((ball) => ball.getBodyId());
+    for (let i = 0; i < balls.length; i++) {
+      const ball = balls[i];
       this.spawnParticles(ball.getX(), ball.getY(), MATCH3_PALETTE[ball.colorIndex]);
       this.bodyMap.delete(ids[i]);
+      this.pendingRemoval.delete(ids[i]);
       this.adjacency.delete(ids[i]);
       const index = this.liveBalls.indexOf(ball);
       if (index >= 0) this.liveBalls.splice(index, 1);
@@ -506,20 +557,13 @@ export class Match3Scene extends Phaser.Scene {
 
   // --- Вспомогательный визуал ---
 
-  private createZoneVisual(): void {
-    const { x, y, width, height } = MATCH3_ZONE;
-    this.add
-      .rectangle(x + width / 2, y + height / 2, width, height, 0x38bdf8, 0.05)
-      .setStrokeStyle(2, ZONE_COLOR, ZONE_ALPHA);
-  }
-
   private createHint(): void {
     const { width, height } = this.scale;
     this.add
       .text(
         width / 2,
         height - 18,
-        'ЛКМ — кинуть мяч в стакан · сначала баскетбольный · T — допуск близости',
+        'Пробел или ЛКМ — сбросить мяч в стакан · T — допуск близости',
         {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '15px',
@@ -531,7 +575,7 @@ export class Match3Scene extends Phaser.Scene {
 
   /**
    * Тестовый слайдер допуска близости MATCH3_CLOSE_TOLERANCE в правом верхнем
-   * углу (вне зоны управления и стакана, поэтому не конфликтует с метателем).
+   * углу (вне стакана, поэтому не конфликтует с мячом-прицелом).
    * По умолчанию скрыт — игра не перегружена; открывается/закрывается по T.
    * Значение читается сценой каждый кадр (updateCloseLinks), поэтому линии и
    * матчинг реагируют на перетаскивание в реальном времени.

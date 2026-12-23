@@ -191,20 +191,33 @@ function drawPattern(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
 }
 
 /** Объём: блик слева-сверху и затенение к краю. */
-function drawShading(ctx: CanvasRenderingContext2D): void {
+function drawShading(
+  ctx: CanvasRenderingContext2D,
+  center = CENTER,
+  radius = R,
+  size = TEX_SIZE,
+): void {
   const grad = ctx.createRadialGradient(
-    CENTER - R * 0.4,
-    CENTER - R * 0.4,
-    R * 0.15,
-    CENTER,
-    CENTER,
-    R * 1.02,
+    center - radius * 0.4,
+    center - radius * 0.4,
+    radius * 0.15,
+    center,
+    center,
+    radius * 1.02,
   );
   grad.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
   grad.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  ctx.fillRect(0, 0, size, size);
+}
+
+/** Затемняет цвет (доля сохранённой яркости) — контур одноцветного мяча. */
+function shade(color: number, factor: number): number {
+  const r = Math.round(((color >> 16) & 0xff) * factor);
+  const g = Math.round(((color >> 8) & 0xff) * factor);
+  const b = Math.round((color & 0xff) * factor);
+  return (r << 16) | (g << 8) | b;
 }
 
 /**
@@ -237,6 +250,50 @@ export function ensureBallTexture(scene: Phaser.Scene, skin: BallSkin): string {
   ctx.arc(CENTER, CENTER, R - 1, 0, Math.PI * 2);
   ctx.lineWidth = 2;
   ctx.strokeStyle = css(skin.edge);
+  ctx.stroke();
+
+  canvasTex.refresh();
+  return key;
+}
+
+/**
+ * Создаёт canvas-текстуру однотонного мяча заданного радиуса (для match-3):
+ * цветной круг с бликом и затемнённым контуром. Кэшируется по ключу.
+ * Отдельная функция нужна, т.к. ensureBallTexture завязан на фиксированный
+ * BALL_RADIUS и узоры скинов.
+ */
+export function ensureSolidBallTexture(
+  scene: Phaser.Scene,
+  key: string,
+  color: number,
+  radius: number,
+): string {
+  if (scene.textures.exists(key)) {
+    return key;
+  }
+
+  const padding = 4;
+  const size = Math.ceil(radius * 2 + padding * 2);
+  const center = size / 2;
+  const canvasTex = scene.textures.createCanvas(key, size, size);
+  if (!canvasTex) {
+    return key;
+  }
+  const ctx = canvasTex.getContext();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(center, center, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = css(color);
+  ctx.fillRect(0, 0, size, size);
+  drawShading(ctx, center, radius, size);
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(center, center, radius - 1, 0, Math.PI * 2);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = css(shade(color, 0.55));
   ctx.stroke();
 
   canvasTex.refresh();

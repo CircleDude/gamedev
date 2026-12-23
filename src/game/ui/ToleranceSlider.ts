@@ -64,6 +64,11 @@ export class ToleranceSlider {
   private readonly worldLeft: number;
   private readonly worldRight: number;
   private readonly worldTrackY: number;
+  /** Мировые границы всей панели — для блокировки кликов сцены поверх слайдера. */
+  private readonly panelLeft: number;
+  private readonly panelTop: number;
+  private readonly panelRight: number;
+  private readonly panelBottom: number;
 
   private value: number;
   private dragging = false;
@@ -98,6 +103,10 @@ export class ToleranceSlider {
     this.worldLeft = x + this.trackLeft;
     this.worldRight = x + this.trackRight;
     this.worldTrackY = y + TRACK_Y;
+    this.panelLeft = x;
+    this.panelTop = y;
+    this.panelRight = x + options.width;
+    this.panelBottom = y + options.height;
 
     const bg = scene.add
       .rectangle(
@@ -147,6 +156,16 @@ export class ToleranceSlider {
 
   isVisible(): boolean {
     return this.container.visible;
+  }
+
+  /** Внутри ли точка панели слайдера (для блокировки кликов сцены поверх панели). */
+  containsPoint(worldX: number, worldY: number): boolean {
+    return (
+      worldX >= this.panelLeft &&
+      worldX <= this.panelRight &&
+      worldY >= this.panelTop &&
+      worldY <= this.panelBottom
+    );
   }
 
   /** Снять обработчики ввода и удалить объекты (вызывать при shutdown сцены). */
