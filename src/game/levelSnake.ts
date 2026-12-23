@@ -58,27 +58,26 @@ export function drawBallLink(
 }
 
 /**
- * Портретная раскладка змейки: «лесенка» из двух колонок. Шары идут вниз,
- * чередуя колонки (левая-правая), — на узком экране крупные шары остаются
- * врозь, тогда как горизонтальная синус-кривая при той же ширине дала бы
- * наложения (шаг вдоль кривой меньше диаметра шара).
+ * Портретная раскладка змейки: плавная кривая сверху вниз. Точки идут вдоль
+ * вертикальной синус-волны (waves полных периодов) с заданной амплитудой — это
+ * и даёт вид «змейки». Шаг вдоль вертикали и радиус шаров подбираются снаружи
+ * так, чтобы соседние шары не накладывались.
  */
-export function snakeGridPositions(
+export function snakeVerticalPositions(
   count: number,
   centerX: number,
   topY: number,
   bottomY: number,
-  columnOffset: number,
+  amplitude: number,
+  waves: number,
 ): SnakePoint[] {
-  const rows = Math.ceil(count / 2);
-  const rowStep = rows <= 1 ? 0 : (bottomY - topY) / (rows - 1);
+  const span = bottomY - topY;
   const points: SnakePoint[] = [];
   for (let i = 0; i < count; i++) {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
+    const t = count <= 1 ? 0.5 : i / (count - 1);
     points.push({
-      x: centerX + (col === 0 ? -columnOffset : columnOffset),
-      y: topY + row * rowStep,
+      x: centerX + amplitude * Math.sin(t * Math.PI * 2 * waves),
+      y: topY + t * span,
     });
   }
   return points;

@@ -23,28 +23,29 @@ import {
   LEVEL_BALL_TUTORIAL_MARK,
 } from './constants';
 import { LEVEL_NODES, type LevelNode } from './levels';
-import { drawBallLink, snakeGridPositions, snakePositions, type SnakePoint } from './levelSnake';
+import { drawBallLink, snakePositions, snakeVerticalPositions, type SnakePoint } from './levelSnake';
 import { loadProgress, setLastLevel } from './storage';
-import { fitUiCamera, isPortrait } from './viewport';
+import { fitUiCamera, isPortrait, visibleWorldBounds } from './viewport';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
 const BACK_BUTTON_Y = 560;
 const BACK_BUTTON_WIDTH = 220;
 
-// Портрет: горизонтальная синус-кривая на узком экране даёт наложения шаров
-// (шаг вдоль кривой меньше диаметра), поэтому раскладываем их «лесенкой» по двум
-// колонкам — шары крупные и врозь. Заголовок и «Назад» разносим к краям экрана.
-const PORTRAIT_TITLE_Y = 60;
-const PORTRAIT_BACK_BUTTON_Y = 580;
-const PORTRAIT_SNAKE_TOP_Y = 130;
-const PORTRAIT_SNAKE_BOTTOM_Y = 520;
-const PORTRAIT_SNAKE_COLUMN_OFFSET = 120;
+// Портрет: «змейка» идёт сверху вниз плавной вертикальной волной по всей высоте
+// экрана (горизонтальная кривая на узком экране дала бы наложения шаров). Шаг
+// вдоль волны и радиус шаров подбираются так, чтобы соседние шары не перекрывались.
+const PORTRAIT_TITLE_TOP = 56; // отступ заголовка от верхнего края видимой области
+const PORTRAIT_BACK_BOTTOM = 72; // отступ кнопки «Назад» от нижнего края
+const PORTRAIT_SNAKE_GAP = 96; // зазор между «змейкой» и заголовком/кнопкой
+const PORTRAIT_SNAKE_AMPLITUDE = 150; // размах волны по горизонтали, px
+const PORTRAIT_SNAKE_WAVES = 2; // число полных периодов волны
+const PORTRAIT_SIDE_MARGIN = 16; // отступ крайних шаров от краёв экрана
+const PORTRAIT_BALL_GAP = 8; // минимальный зазор между соседними шарами вдоль волны
+const PORTRAIT_MIN_BALL_RADIUS = 14; // ниже этого радиуса шары не уменьшаем
 
 /** Ключ текстуры закрытого (тёмного) шара — общий для всех закрытых уровней. */
 const LOCKED_TEXTURE_KEY = 'level-ball-locked';
-/** Размер текстуры шара: radius*2 + padding*2 (как в ensureSolidBallTexture). */
-const BALL_TEXTURE_SIZE = LEVEL_BALL_RADIUS * 2 + 8;
 
 /** Состояние узла змейки для отрисовки. */
 interface NodeState {
@@ -52,7 +53,17 @@ interface NodeState {
   completed: boolean;
 }
 
+/** Итоговая раскладка экрана: позиции шаров и вертикальные позиции заголовка и «Назад». */
+interface LevelLayout {
+  positions: SnakePoint[];
+  titleY: number;
+  backY: number;
+}
+
 export class LevelSelectScene extends Phaser.Scene {
+  /** Радиус шаров: в портрете уменьшается, чтобы шары влезли вдоль «змейки». */
+  private ballRadius = LEVEL_BALL_RADIUS;
+
   constructor() {
     super('LevelSelectScene');
   }
@@ -65,18 +76,10 @@ export class LevelSelectScene extends Phaser.Scene {
 
     const progress = loadProgress();
     const states = this.buildStates(progress.unlocked, progress.completed, progress.tutorialDone);
-    const positions = portrait
-      ? snakeGridPositions(
-          LEVEL_NODES.length,
-          GAME_WIDTH / 2,
-          PORTRAIT_SNAKE_TOP_Y,
-          PORTRAIT_SNAKE_BOTTOM_Y,
-          PORTRAIT_SNAKE_COLUMN_OFFSET,
-        )
-      : snakePositions(LEVEL_NODES.length);
+    const layout = portrait ? this.portraitLayout() : this.landscapeLayout();
 
     this.add
-      .text(GAME_WIDTH / 2, portrait ? PORTRAIT_TITLE_Y : TITLE_Y, TITLE_TEXT, {
+      .text(GAME_WIDTH / 2, layout.titleY, TITLE_TEXT, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '34px',
         fontStyle: 'bold',
@@ -84,13 +87,13 @@ export class LevelSelectScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
 
-    this.drawLinks(states, positions);
+    this.drawLinks(states, layout.positions);
     for (let i = 0; i < LEVEL_NODES.length; i++) {
-      this.createNode(LEVEL_NODES[i], i, positions[i], states[i]);
+      this.createNode(LEVEL_NODES[i], i, layout.positions[i], states[i]);
     }
-    this.highlightCurrent(states, positions);
+    this.highlightCurrent(states, layout.positions);
 
-    new MenuButton(this, GAME_WIDTH / 2, portrait ? PORTRAIT_BACK_BUTTON_Y : BACK_BUTTON_Y, {
+    new MenuButton(this, GAME_WIDTH / 2, layout.backY, {
       label: 'Назад',
       width: BACK_BUTTON_WIDTH,
       height: 56,
@@ -99,6 +102,51 @@ export class LevelSelectScene extends Phaser.Scene {
     });
 
     this.input.keyboard?.on('keydown-ESC', () => this.scene.start('MenuScene'));
+  }
+
+  /** Ландшафт: прежняя горизонтальная синус-кривая во весь мир. */
+  private landscapeLayout(): LevelLayout {
+    this.ballRadius = LEVEL_BALL_RADIUS;
+    return {
+      positions: snakePositions(LEVEL_NODES.length),
+      titleY: TITLE_Y,
+      backY: BACK_BUTTON_Y,
+    };
+  }
+
+  /**
+   * Портрет: «змейка» плавной вертикальной волной по всей высоте видимой области.
+   * Радиус шаров уменьшается, если шаг вдоль волны меньше диаметра, — иначе шары
+   * наложились бы в точках разворота волны.
+   */
+  private portraitLayout(): LevelLayout {
+    const view = visibleWorldBounds(this);
+    const titleY = view.y + PORTRAIT_TITLE_TOP;
+    const backY = view.y + view.height - PORTRAIT_BACK_BOTTOM;
+    const top = titleY + PORTRAIT_SNAKE_GAP;
+    const bottom = backY - PORTRAIT_SNAKE_GAP;
+    const count = LEVEL_NODES.length;
+    const step = count <= 1 ? 0 : (bottom - top) / (count - 1);
+    this.ballRadius = Math.min(
+      LEVEL_BALL_RADIUS,
+      Math.max(PORTRAIT_MIN_BALL_RADIUS, (step - PORTRAIT_BALL_GAP) / 2),
+    );
+    const amplitude = Math.min(
+      PORTRAIT_SNAKE_AMPLITUDE,
+      view.width / 2 - this.ballRadius - PORTRAIT_SIDE_MARGIN,
+    );
+    return {
+      positions: snakeVerticalPositions(
+        count,
+        GAME_WIDTH / 2,
+        top,
+        bottom,
+        amplitude,
+        PORTRAIT_SNAKE_WAVES,
+      ),
+      titleY,
+      backY,
+    };
   }
 
   /** Состояние каждого узла: открыт (цветной) и пройден (связь с следующим). */
@@ -135,7 +183,7 @@ export class LevelSelectScene extends Phaser.Scene {
 
   /** Шар узла: цветной с номером (открыт) или тёмный без надписи (закрыт). */
   private createNode(node: LevelNode, index: number, pos: SnakePoint, state: NodeState): void {
-    const radius = LEVEL_BALL_RADIUS;
+    const radius = this.ballRadius;
     if (!state.unlocked) {
       ensureSolidBallTexture(this, LOCKED_TEXTURE_KEY, LEVEL_BALL_LOCKED_COLOR, radius);
       this.add.image(pos.x, pos.y, LOCKED_TEXTURE_KEY).setAlpha(LEVEL_BALL_LOCKED_ALPHA).setDepth(1);
@@ -146,11 +194,12 @@ export class LevelSelectScene extends Phaser.Scene {
     const key = ensureSolidBallTexture(this, `level-ball-${color}`, color, radius);
     const ball = this.add.image(pos.x, pos.y, key).setDepth(1);
 
-    // Номер уровня / метка обучения поверх шара.
+    // Номер уровня / метка обучения поверх шара (размер пропорционален шару).
+    const numberSize = Math.round(LEVEL_BALL_NUMBER_SIZE * (radius / LEVEL_BALL_RADIUS));
     this.add
       .text(pos.x, pos.y, this.nodeLabel(node), {
         fontFamily: 'system-ui, sans-serif',
-        fontSize: `${LEVEL_BALL_NUMBER_SIZE}px`,
+        fontSize: `${numberSize}px`,
         fontStyle: 'bold',
         color: LEVEL_BALL_NUMBER_COLOR,
         stroke: LEVEL_BALL_NUMBER_STROKE,
@@ -169,8 +218,9 @@ export class LevelSelectScene extends Phaser.Scene {
 
   /** Клик по цветному шару запускает обучение или уровень. */
   private makeInteractive(ball: Phaser.GameObjects.Image, node: LevelNode): void {
+    const textureSize = this.ballRadius * 2 + 8;
     ball.setInteractive(
-      new Phaser.Geom.Circle(BALL_TEXTURE_SIZE / 2, BALL_TEXTURE_SIZE / 2, LEVEL_BALL_RADIUS),
+      new Phaser.Geom.Circle(textureSize / 2, textureSize / 2, this.ballRadius),
       Phaser.Geom.Circle.Contains,
     );
     ball.on('pointerover', () => ball.setScale(LEVEL_BALL_HOVER_SCALE));
@@ -200,7 +250,7 @@ export class LevelSelectScene extends Phaser.Scene {
     }
     if (current < 0) return;
     const ring = this.add
-      .circle(positions[current].x, positions[current].y, LEVEL_BALL_RADIUS + 6, 0x000000, 0)
+      .circle(positions[current].x, positions[current].y, this.ballRadius + 6, 0x000000, 0)
       .setStrokeStyle(3, 0xffffff, 0.9)
       .setDepth(0);
     this.tweens.add({
