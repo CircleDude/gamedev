@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
 import { MenuScene } from './MenuScene';
-import { GameScene } from './GameScene';
+import { Match3Scene } from './Match3Scene';
 import { LevelSelectScene } from './LevelSelectScene';
 import { SkinOverlayScene } from './SkinOverlayScene';
 import { SettingsOverlayScene } from './SettingsOverlayScene';
+import { PauseOverlayScene } from './PauseOverlayScene';
 import { GAME_WIDTH, GAME_HEIGHT, GRAVITY_Y } from './constants';
 
 export function createGame(parent: string): Phaser.Game {
@@ -13,9 +14,18 @@ export function createGame(parent: string): Phaser.Game {
     width: GAME_WIDTH,
     height: GAME_HEIGHT,
     backgroundColor: '#0f172a',
-    // Первая в массиве сцена стартует автоматически — это MenuScene.
+    // Первая в массиве сцена стартует автоматически — это геймплей (Match3Scene).
+    // Пауза из игры по Esc/P открывает PauseOverlayScene поверх замершей сцены
+    // (см. Match3Scene.setupInput).
     // Оверлеи идут последними — рендерятся поверх всех остальных сцен.
-    scene: [MenuScene, GameScene, LevelSelectScene, SkinOverlayScene, SettingsOverlayScene],
+    scene: [
+      Match3Scene,
+      MenuScene,
+      LevelSelectScene,
+      SkinOverlayScene,
+      SettingsOverlayScene,
+      PauseOverlayScene,
+    ],
     physics: {
       default: 'matter',
       matter: {

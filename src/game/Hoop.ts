@@ -3,6 +3,7 @@ import { WALL_RESTITUTION, WALL_FRICTION, HOOP_ROTATION_SPEED } from './constant
 import type { HoopConfig } from './levels';
 
 const RING_COLOR = 0xef4444;
+const RING_EDGE_COLOR = 0xb91c1c; // контур корзины (красный темнее заливки)
 
 /** Тело MatterJS кольца — для вращения нужны position и angle. */
 interface MatterBodyLike {
@@ -157,11 +158,28 @@ export class Hoop {
     g.translateCanvas(this.cx, this.cy);
     g.rotateCanvas(this.angle);
 
-    // Дно + боковые бруски — красные линии
+    // Единый U-образный контур (открыт сверху) вместо трёх отдельных брусков:
+    // заливка одной фигурой, чтобы на углах не было швов и наложений.
+    const outerX = s + t / 2;
+    const innerX = s - t / 2;
+    const topY = -s / 2;
+    const outerBottomY = s / 2 + t / 2;
+    const innerBottomY = s / 2 - t / 2;
+
     g.fillStyle(RING_COLOR, 1);
-    g.fillRect(-s, s / 2 - t / 2, s * 2, t); // дно
-    g.fillRect(-s - t / 2, -s / 2, t, s); // лево
-    g.fillRect(s - t / 2, -s / 2, t, s); // право
+    g.lineStyle(2, RING_EDGE_COLOR, 1);
+    g.beginPath();
+    g.moveTo(-outerX, topY);
+    g.lineTo(-outerX, outerBottomY);
+    g.lineTo(outerX, outerBottomY);
+    g.lineTo(outerX, topY);
+    g.lineTo(innerX, topY);
+    g.lineTo(innerX, innerBottomY);
+    g.lineTo(-innerX, innerBottomY);
+    g.lineTo(-innerX, topY);
+    g.closePath();
+    g.fillPath();
+    g.strokePath();
 
     g.restore();
   }

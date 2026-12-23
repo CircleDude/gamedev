@@ -47,7 +47,9 @@ export interface LevelConfig {
   stars?: StarPosition[]; // позиции звёзд; нет поля = звёзд на уровне нет
 }
 
-// Механики уровней как данные (раньше были зашиты в GameScene условиями по индексу).
+// Механики уровней как данные. Сейчас LEVELS — каркас-задел под будущие уровни
+// (геймплей Match3 пока строит один стакан сам); обработчики механик добавятся
+// вместе с уровнями.
 const HINT_FEATURES: LevelFeature[] = [{ type: 'hintTrajectory' }];
 const PHASE2_FEATURES: LevelFeature[] = [{ type: 'rotatingHoop' }, { type: 'lowGravity' }];
 const NO_FEATURES: LevelFeature[] = [];
@@ -234,4 +236,40 @@ export const LEVELS: LevelConfig[] = [
       { x: 820, y: 300 },
     ],
   },
+];
+
+/** Тип узла змейки на экране выбора уровней. */
+export type LevelNodeKind = 'tutorial' | 'level';
+
+export interface LevelNode {
+  kind: LevelNodeKind;
+  levelIndex?: number; // для kind === 'level' — индекс в LEVELS
+}
+
+/**
+ * Узлы змейки: сначала отдельный шар «Обучение», затем 12 уровней из LEVELS.
+ * Экран выбора уровней раскладывает их по кривой и рисует связи.
+ */
+export const LEVEL_NODES: LevelNode[] = [
+  { kind: 'tutorial' },
+  ...LEVELS.map((_, index): LevelNode => ({ kind: 'level', levelIndex: index })),
+];
+
+/**
+ * Ступень обучения: стартовое содержимое стакана и разрешённые цвета броска.
+ * Цвета — индексы в MATCH3_PALETTE.
+ */
+export interface TutorialStageConfig {
+  initialColors: number[]; // цвета мячей, уже лежащих в стакане на старте
+  allowedColors: number[]; // какие цвета разрешено бросать игроку
+}
+
+/**
+ * Две ступени обучения за одним шаром «Обучение» (идут подряд):
+ * 1) в стакане два мяча одного цвета, бросать можно только этот цвет;
+ * 2) в стакане два цвета, бросать можно любым.
+ */
+export const TUTORIAL_STAGES: TutorialStageConfig[] = [
+  { initialColors: [0, 0], allowedColors: [0] },
+  { initialColors: [0, 1], allowedColors: [0, 1] },
 ];

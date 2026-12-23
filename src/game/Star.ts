@@ -42,7 +42,6 @@ import {
   STAR_TILE_BG_COLOR,
   STAR_TILE_BG_ALPHA,
   STAR_TILE_BG_PADDING,
-  WIN_STARS_OFFSET_Y,
 } from './constants';
 
 export class Star {

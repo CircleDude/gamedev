@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { BALL_RADIUS } from './constants';
+import { loadSkinId } from './storage';
 
 /**
  * Скины мяча: каждый скин — конфиг цветов + тип узора.
@@ -75,6 +76,17 @@ export function getBallSkin(id: string | null | undefined): BallSkin {
 export function getNextBallSkinId(id: string): string {
   const index = BALL_SKINS.findIndex((skin) => skin.id === id);
   return BALL_SKINS[(index + 1) % BALL_SKINS.length].id;
+}
+
+/**
+ * Инициализирует registry['ballSkin'] из localStorage, если значение ещё не
+ * задано. Единственная точка инициализации скина: игра стартует сразу с
+ * геймплея, меню открывается по Esc/P, поэтому оба входа вызывают её.
+ */
+export function initBallSkinRegistry(registry: Phaser.Data.DataManager): void {
+  if (registry.get('ballSkin') === undefined) {
+    registry.set('ballSkin', loadSkinId() ?? DEFAULT_SKIN_ID);
+  }
 }
 
 function css(color: number): string {
@@ -190,21 +202,73 @@ function drawPattern(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
   }
 }
 
-/** Объём: блик слева-сверху и затенение к краю. */
-function drawShading(ctx: CanvasRenderingContext2D): void {
-  const grad = ctx.createRadialGradient(
-    CENTER - R * 0.4,
-    CENTER - R * 0.4,
-    R * 0.15,
-    CENTER,
-    CENTER,
-    R * 1.02,
+/**
+ * Объём сферы: мягкий свет сверху-слева, затенение к нижне-правому краю,
+ * резкий спекулярный блик и слабый отражённый свет снизу.
+ */
+function drawShading(
+  ctx: CanvasRenderingContext2D,
+  center = CENTER,
+  radius = R,
+  size = TEX_SIZE,
+): void {
+  // Точка, обращённая к источнику света (верх-лево).
+  const lightX = center - radius * 0.38;
+  const lightY = center - radius * 0.42;
+
+  // 1) Объём: от света к тени через весь диск (сфера не выглядит плоской).
+  const volume = ctx.createRadialGradient(
+    lightX,
+    lightY,
+    radius * 0.05,
+    center,
+    center,
+    radius * 1.15,
   );
-  grad.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
-  grad.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  volume.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
+  volume.addColorStop(0.45, 'rgba(255, 255, 255, 0.06)');
+  volume.addColorStop(0.72, 'rgba(0, 0, 0, 0.1)');
+  volume.addColorStop(1, 'rgba(0, 0, 0, 0.42)');
+  ctx.fillStyle = volume;
+  ctx.fillRect(0, 0, size, size);
+
+  // 2) Спекулярный блик: маленькое яркое пятно, слегка сжатое по вертикали.
+  const specRadius = radius * 0.32;
+  ctx.save();
+  ctx.translate(lightX, lightY);
+  ctx.scale(1, 0.72);
+  const specular = ctx.createRadialGradient(0, 0, 0, 0, 0, specRadius);
+  specular.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  specular.addColorStop(0.4, 'rgba(255, 255, 255, 0.5)');
+  specular.addColorStop(0.75, 'rgba(255, 255, 255, 0.1)');
+  specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = specular;
+  ctx.beginPath();
+  ctx.arc(0, 0, specRadius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 3) Отражённый свет снизу — тень не выглядит «мёртвой», край читается.
+  const bounce = ctx.createRadialGradient(
+    center + radius * 0.25,
+    center + radius * 0.7,
+    radius * 0.05,
+    center + radius * 0.25,
+    center + radius * 0.7,
+    radius * 0.6,
+  );
+  bounce.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+  bounce.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = bounce;
+  ctx.fillRect(0, 0, size, size);
+}
+
+/** Затемняет цвет (доля сохранённой яркости) — контур одноцветного мяча. */
+function shade(color: number, factor: number): number {
+  const r = Math.round(((color >> 16) & 0xff) * factor);
+  const g = Math.round(((color >> 8) & 0xff) * factor);
+  const b = Math.round((color & 0xff) * factor);
+  return (r << 16) | (g << 8) | b;
 }
 
 /**
@@ -237,6 +301,50 @@ export function ensureBallTexture(scene: Phaser.Scene, skin: BallSkin): string {
   ctx.arc(CENTER, CENTER, R - 1, 0, Math.PI * 2);
   ctx.lineWidth = 2;
   ctx.strokeStyle = css(skin.edge);
+  ctx.stroke();
+
+  canvasTex.refresh();
+  return key;
+}
+
+/**
+ * Создаёт canvas-текстуру однотонного мяча заданного радиуса (для match-3):
+ * цветной круг с бликом и затемнённым контуром. Кэшируется по ключу.
+ * Отдельная функция нужна, т.к. ensureBallTexture завязан на фиксированный
+ * BALL_RADIUS и узоры скинов.
+ */
+export function ensureSolidBallTexture(
+  scene: Phaser.Scene,
+  key: string,
+  color: number,
+  radius: number,
+): string {
+  if (scene.textures.exists(key)) {
+    return key;
+  }
+
+  const padding = 4;
+  const size = Math.ceil(radius * 2 + padding * 2);
+  const center = size / 2;
+  const canvasTex = scene.textures.createCanvas(key, size, size);
+  if (!canvasTex) {
+    return key;
+  }
+  const ctx = canvasTex.getContext();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(center, center, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = css(color);
+  ctx.fillRect(0, 0, size, size);
+  drawShading(ctx, center, radius, size);
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(center, center, radius - 1, 0, Math.PI * 2);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = css(shade(color, 0.55));
   ctx.stroke();
 
   canvasTex.refresh();
