@@ -28,8 +28,8 @@ export interface MenuButtonOptions {
 export class MenuButton {
   readonly container: Phaser.GameObjects.Container;
   private readonly bg: Phaser.GameObjects.Rectangle;
-  private readonly cx: number;
-  private readonly cy: number;
+  private cx: number;
+  private cy: number;
   private readonly width: number;
   private readonly height: number;
 
@@ -77,6 +77,16 @@ export class MenuButton {
         restitution: WALL_RESTITUTION,
       });
     }
+  }
+
+  /**
+   * Перемещает кнопку и её хит-зону в новую точку мира. Кнопка «Пауза» при смене
+   * ориентации переезжает в угол видимой области (см. Match3Scene.layoutPauseButton).
+   */
+  setPosition(x: number, y: number): void {
+    this.container.setPosition(x, y);
+    this.cx = x;
+    this.cy = y;
   }
 
   /**

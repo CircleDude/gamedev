@@ -49,6 +49,7 @@ import {
   MATCH3_PARTICLE_COUNT,
   MATCH3_PARTICLE_LIFETIME,
   MATCH3_PARTICLE_RADIUS,
+  MATCH3_PORTRAIT_VIEW_WIDTH,
   MATCH3_RANDOM_FROM_LEVEL,
   MATCH3_RESPAWN_DELAY_MS,
   MATCH3_RESPAWN_MARGIN,
@@ -92,6 +93,13 @@ const PAUSE_BUTTON_LABEL = 'Пауза';
 const PAUSE_BUTTON_WIDTH = 108;
 const PAUSE_BUTTON_HEIGHT = 44;
 const PAUSE_BUTTON_MARGIN = 16;
+
+/** Отступ подсказки внизу от нижнего края видимой области, px. */
+const HINT_BOTTOM_MARGIN = 18;
+/** Боковой отступ подсказки от краёв видимой области (для переноса), px. */
+const HINT_SIDE_MARGIN = 16;
+/** Отступ мяча-прицела от краёв видимой области, px: чтобы мяч не липнул к краю. */
+const AIM_EDGE_MARGIN = 16;
 
 /** Фаза геймплея: сначала баскетбольный бросок, затем цветные. */
 type Match3Phase = 'basketball' | 'color';
@@ -170,6 +178,8 @@ export class Match3Scene extends Phaser.Scene {
 
   /** Экранная кнопка паузы (для тач-устройств, где нет клавиш Esc/P). */
   private pauseButton?: MenuButton;
+  /** Подсказка внизу экрана: позиционируется и переносится под видимую область. */
+  private hintText?: Phaser.GameObjects.Text;
 
   // Состояние распознавания тапа/свайпа (управление на телефоне).
   /** Точка старта текущего касания в экранных координатах, px. */
@@ -302,8 +312,9 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   create(): void {
-    // Мир центрируется в окне браузера (холст занимает всё окно).
-    fitWorldCamera(this);
+    // Мир центрируется в окне браузера (холст занимает всё окно). В портрете
+    // камера приближается, чтобы стакан занимал почти всю ширину экрана.
+    fitWorldCamera(this, MATCH3_PORTRAIT_VIEW_WIDTH);
 
     // Сцена может перезапускаться — сбрасываем состояние.
     this.phase = 'basketball';
@@ -400,6 +411,8 @@ export class Match3Scene extends Phaser.Scene {
     }
     this.processRespawns();
     this.updateAimPosition(delta);
+    this.layoutPauseButton();
+    this.layoutHint();
     this.hoop.update(delta);
     this.updateCloseLinks();
     this.processPendingRemovals();
@@ -712,8 +725,8 @@ export class Match3Scene extends Phaser.Scene {
     // Зона управления — всё окно браузера: прицел следует за курсором по всей
     // видимой области мира (сам мир + поля фона), упираясь только в края окна.
     const view = visibleWorldBounds(this);
-    const minX = view.x + this.aimRadius;
-    const maxX = view.x + view.width - this.aimRadius;
+    const minX = view.x + this.aimRadius + AIM_EDGE_MARGIN;
+    const maxX = view.x + view.width - this.aimRadius - AIM_EDGE_MARGIN;
     // Мышь (ПК) ведёт прицел всегда. На телефоне палец ведёт прицел лишь после
     // порога сдвига (см. onPointerMove), иначе лёгкий тап дёргал бы мяч.
     const pointer =
@@ -1203,13 +1216,26 @@ export class Match3Scene extends Phaser.Scene {
         : this.tutorialStage !== null
           ? 'Обучение: соберите 3 мяча одного цвета'
           : 'Пробел, тап или свайп вниз — сбросить мяч · Esc, P или «Пауза» — пауза';
-    this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT - 18, text, {
+    this.hintText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT - HINT_BOTTOM_MARGIN, text, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '15px',
         color: '#cbd5e1',
+        align: 'center',
       })
-      .setOrigin(0.5, 0.5);
+      .setOrigin(0.5, 1);
+    this.layoutHint();
+  }
+
+  /**
+   * Подсказка внизу: прижимаем к низу видимой области и переносим по её ширине.
+   * В портрете камера приближена — без переноса длинный текст обрезался бы по краям.
+   */
+  private layoutHint(): void {
+    if (!this.hintText) return;
+    const view = visibleWorldBounds(this);
+    this.hintText.setPosition(view.x + view.width / 2, view.y + view.height - HINT_BOTTOM_MARGIN);
+    this.hintText.setWordWrapWidth(view.width - 2 * HINT_SIDE_MARGIN);
   }
 
   /**
@@ -1217,15 +1243,27 @@ export class Match3Scene extends Phaser.Scene {
    * паузу можно вызвать тапом. Клик по кнопке не сбрасывает мяч (см. onPointerDown).
    */
   private createPauseButton(): void {
-    const x = GAME_WIDTH - PAUSE_BUTTON_MARGIN - PAUSE_BUTTON_WIDTH / 2;
-    const y = PAUSE_BUTTON_MARGIN + PAUSE_BUTTON_HEIGHT / 2;
-    this.pauseButton = new MenuButton(this, x, y, {
+    this.pauseButton = new MenuButton(this, 0, 0, {
       label: PAUSE_BUTTON_LABEL,
       width: PAUSE_BUTTON_WIDTH,
       height: PAUSE_BUTTON_HEIGHT,
       withPhysics: false,
       onClick: () => this.onPause(),
     });
+    this.layoutPauseButton();
+  }
+
+  /**
+   * Ставит кнопку «Пауза» в правый верхний угол ВИДИМОЙ области мира. В портрете
+   * камера приближена (мир обрезан по бокам), поэтому мировой угол (960, 0) уехал
+   * бы за кадр — привязываемся к visibleWorldBounds и пересчитываем каждый кадр.
+   */
+  private layoutPauseButton(): void {
+    if (!this.pauseButton) return;
+    const view = visibleWorldBounds(this);
+    const x = view.x + view.width - PAUSE_BUTTON_MARGIN - PAUSE_BUTTON_WIDTH / 2;
+    const y = view.y + PAUSE_BUTTON_MARGIN + PAUSE_BUTTON_HEIGHT / 2;
+    this.pauseButton.setPosition(x, y);
   }
 
 }

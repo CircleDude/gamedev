@@ -34,11 +34,22 @@ export function worldZoom(scene: Phaser.Scene): number {
 /**
  * Масштабирует и центрирует камеру сцены так, чтобы мир 960×640 был виден целиком.
  * Вызывается в create() сцены; при изменении размера окна пересчитывается.
+ *
+ * @param portraitViewWidth — желаемая видимая ширина мира (px) в портретной
+ *   ориентации. Если задана и окно выше, чем шире, камера приближается так, чтобы
+ *   видимая ширина мира стала равна этому значению (мир обрезается по бокам, но
+ *   остаётся центрированным). Нужно, чтобы стакан геймплея занимал почти всю
+ *   ширину экрана телефона. В ландшафте и без параметра — обычный FIT.
  */
-export function fitWorldCamera(scene: Phaser.Scene): void {
+export function fitWorldCamera(scene: Phaser.Scene, portraitViewWidth?: number): void {
   const apply = (): void => {
     const cam = scene.cameras.main;
-    cam.setZoom(worldZoom(scene));
+    let zoom = worldZoom(scene);
+    // Портрет: приближаем по ширине, но не мельче, чем даёт обычный FIT.
+    if (portraitViewWidth && cam.height > cam.width) {
+      zoom = Math.max(zoom, cam.width / portraitViewWidth);
+    }
+    cam.setZoom(zoom);
     // Центр мира (GAME_WIDTH/2, GAME_HEIGHT/2) ставим в центр холста.
     cam.setScroll(GAME_WIDTH / 2 - cam.width / 2, GAME_HEIGHT / 2 - cam.height / 2);
   };
@@ -88,11 +99,18 @@ export function setupHiDpiCanvas(game: Phaser.Game, parent: HTMLElement): void {
     if (cssWidth === 0 || cssHeight === 0) {
       return;
     }
+    // ВАЖНО: сначала задаём CSS-размер холста, и только потом меняем размер
+    // буфера. game.scale.resize() вызывает refresh() → updateBounds(), который
+    // считает displayScale как baseSize / canvasBounds из ТЕКУЩЕГО CSS-размера.
+    // Если поменять порядок, displayScale станет 1 вместо dpr — и на телефоне
+    // (dpr 2–3) координаты тапов/движения пальца уедут: кнопки «не нажимаются»,
+    // мяч не следует за пальцем 1:1. При zoom = 1 resize() не трогает style,
+    // поэтому выставленный CSS-размер сохраняется.
+    game.canvas.style.width = cssWidth + 'px';
+    game.canvas.style.height = cssHeight + 'px';
     // Буфер канваса — в физических пикселях; game.scale.width/height растут
     // пропорционально, поэтому камера мира (viewport.ts) тоже рендерит резче.
     game.scale.resize(Math.round(cssWidth * dpr), Math.round(cssHeight * dpr));
-    game.canvas.style.width = cssWidth + 'px';
-    game.canvas.style.height = cssHeight + 'px';
   };
   apply();
   window.addEventListener('resize', apply);
