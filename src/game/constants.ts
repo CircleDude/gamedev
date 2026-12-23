@@ -65,9 +65,18 @@ export const STAR_TILE_BG_ALPHA = 0.55; // прозрачность подлож
 export const STAR_TILE_BG_PADDING = 4; // px — подложка шире звезды на этот отступ
 
 // --- Match-3 (текущий геймплей) ---
-// Палитра цветных мячей: цвет k-го сброшенного мяча = палитра[k % длина].
-// Только три цвета — этого достаточно для группировок 3+.
-export const MATCH3_PALETTE = [0xef4444, 0x22c55e, 0x3b82f6];
+// Палитра цветных мячей: цвет k-го сброшенного мяча = палитра[k % число цветов].
+// Полная палитра из шести цветов; на каждом уровне играет лишь её часть —
+// сколько именно, задаёт MATCH3_LEVEL_COLORS.
+export const MATCH3_PALETTE = [0xef4444, 0x22c55e, 0x3b82f6, 0xf59e0b, 0xa855f7, 0x06b6d4];
+// Сколько цветов палитры играет на уровне (индекс — номер уровня, 0-based):
+// уровни 1–3 — 3 цвета (как раньше), 4–6 — 4, 7–9 — 5, 10–12 — 6.
+// Чем больше цветов, тем труднее собрать группу 3+ — плавный рост сложности.
+export const MATCH3_LEVEL_COLORS = [3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6];
+// С какого уровня (0-based индекс в LEVELS) стартовые мячи в стакане и цвет
+// сбрасываемого мяча выбираются случайно. Уровни 1–4 (индексы 0–3) остаются
+// предсказуемыми (ровная сетка и цвет по кругу), уровень 5 и далее — случайно.
+export const MATCH3_RANDOM_FROM_LEVEL = 4;
 // Цветные мячи заметно крупнее баскетбольного (BALL_RADIUS = 18), чтобы
 // не пролезать в зазор воронки и в кольцо (диаметр 52 против зазора 44).
 export const COLOR_BALL_RADIUS = 26;
@@ -76,6 +85,11 @@ export const COLOR_BALL_FRICTION = 0.6;
 export const MATCH3_MIN_MATCH = 3; // минимум мячей одного цвета в группе для match (3+)
 export const MATCH3_HIGHLIGHT_MS = 1000; // подсветка перед исчезновением, мс
 export const MATCH3_INITIAL_BALLS = 8; // стартовое число цветных мячей в стакане
+// Сколько цветных мячей уже лежит в стакане на старте уровня (индекс — номер
+// уровня, 0-based). Уровни 1–4 — как раньше (8); с 5-го число растёт, а с 6-го
+// заметно больше: чем позже уровень, тем плотнее стакан (ёмкость ~24 мяча).
+// Сверх массива — MATCH3_INITIAL_BALLS.
+export const MATCH3_LEVEL_BALLS = [8, 8, 8, 8, 10, 16, 18, 20, 21, 22, 23, 24];
 export const MATCH3_FUNNEL_GAP = 44; // зазор воронки = внутренний проём кольца
 // Стакан отцентрирован по горизонтали: центр (310+650)/2 = 480 = GAME_WIDTH/2.
 export const MATCH3_CUP_LEFT_X = 310; // левая внутренняя стенка стакана
@@ -122,22 +136,46 @@ export const MATCH3_AIM_SPAWN_Y = -30;
 export const MATCH3_AIM_DESCENT_MS = 450;
 
 // Допуск «близости» мячей одного цвета, px: мячи считаются соединёнными,
-// если расстояние между центрами ≤ r1 + r2 + допуск. Значение читается сценой
-// каждый кадр, поэтому его можно менять в рантайме (UI-слайдер). При
-// COLOR_BALL_RADIUS = 26 диаметр 52; допуск 8 px ≈ 15% радиуса — прощает
-// мелкие зазоры между покоящимися мячами, не склеивая далёкие.
-export let MATCH3_CLOSE_TOLERANCE = 8;
-/** Границы допуска для UI-слайдера, px (переиспользуются слайдером). */
-export const MATCH3_CLOSE_TOLERANCE_MIN = 0;
-export const MATCH3_CLOSE_TOLERANCE_MAX = 40;
+// если расстояние между центрами ≤ r1 + r2 + допуск. При COLOR_BALL_RADIUS = 26
+// диаметр 52; допуск 8 px ≈ 15% радиуса — прощает мелкие зазоры между
+// покоящимися мячами, не склеивая далёкие. Значение фиксировано (без UI).
+export const MATCH3_CLOSE_TOLERANCE = 8;
 
-/** Задаёт допуск близости с ограничением по диапазону [MIN, MAX]. */
-export function setMatch3CloseTolerance(value: number): void {
-  MATCH3_CLOSE_TOLERANCE = Math.min(
-    MATCH3_CLOSE_TOLERANCE_MAX,
-    Math.max(MATCH3_CLOSE_TOLERANCE_MIN, value),
-  );
-}
+// --- Match-3: визуализация «близости» (соединительные линии) ---
+// Ширина цветной линии между близкими мячами, px. Было (2*r)/3 ≈ 17;
+// теперь r = 26 — в 1.5 раза шире, линия заметнее в зазорах между мячами.
+export const MATCH3_LINK_WIDTH = COLOR_BALL_RADIUS;
+// Тёмная окантовка вокруг линии: на сколько шире и насколько темнее цвет мяча.
+// Окантовка даёт контраст — линия читается и на светлых мячах, и на фоне.
+export const MATCH3_LINK_HALO_EXTRA = 8;
+export const MATCH3_LINK_HALO_DARKEN = 0.45;
+
+// --- Экран выбора уровней: змейка из шаров ---
+export const LEVEL_BALL_RADIUS = 30; // px — радиус шара-уровня
+// Палитра шаров уровней: цвет k-го уровня = LEVEL_BALL_COLORS[k % длина].
+export const LEVEL_BALL_COLORS = [0xef4444, 0x22c55e, 0x3b82f6, 0xf59e0b, 0xa855f7, 0x06b6d4];
+export const LEVEL_BALL_TUTORIAL_COLOR = 0x14b8a6; // цвет шара «Обучение» (teal-500)
+export const LEVEL_BALL_LOCKED_COLOR = 0x1e293b; // закрытый шар (slate-800)
+export const LEVEL_BALL_LOCKED_ALPHA = 0.5; // прозрачность закрытого шара
+export const LEVEL_BALL_NUMBER_COLOR = '#ffffff'; // цвет номера на шаре
+export const LEVEL_BALL_NUMBER_STROKE = '#0f172a'; // обводка номера (для читаемости)
+export const LEVEL_BALL_NUMBER_SIZE = 24; // px — размер цифры на шаре
+export const LEVEL_BALL_TUTORIAL_MARK = '?'; // метка на шаре «Обучение»
+export const LEVEL_BALL_HOVER_SCALE = 1.08; // увеличение шара под курсором
+// Синус-кривая, по которой раскладываются шары змейки.
+export const LEVEL_SNAKE_MARGIN_X = 70; // отступ крайних шаров от краёв экрана
+export const LEVEL_SNAKE_CENTER_Y = 310; // базовая линия по вертикали
+export const LEVEL_SNAKE_AMPLITUDE = 100; // амплитуда волны
+export const LEVEL_SNAKE_WAVES = 2; // число волн на всю ширину
+
+// --- Конфети при победе (вылетает из корзины) ---
+export const CONFETTI_COUNT = 44; // число частиц
+export const CONFETTI_LIFETIME = 1400; // мс — время жизни конфети
+export const CONFETTI_SPEED_MIN = 140; // px/s — минимальная скорость разлёта
+export const CONFETTI_SPEED_MAX = 460; // px/s — максимальная скорость разлёта
+export const CONFETTI_COLORS = [0xef4444, 0x22c55e, 0x3b82f6, 0xf59e0b, 0xa855f7, 0x06b6d4, 0xfacc15];
+export const CONFETTI_GRAVITY_Y = 900; // px/s² — падение конфети вниз
+export const CONFETTI_DELAY_MS = 900; // мс — пауза перед экраном «Уровень пройден»
 
 // Типы уровней (ControlZone, HoopConfig, WallConfig, LevelConfig) и массив LEVELS
 // живут в levels.ts — здесь только числовые параметры физики и геометрии.

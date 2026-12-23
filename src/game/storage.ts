@@ -17,6 +17,8 @@ export interface ProgressData {
   // stars[i] — битовая маска собранных звёзд уровня i: бит j = звезда j собрана.
   // Пусто/отсутствует = ни одной звезды не собрано.
   stars: number[];
+  // Обучение (шар перед уровнем 1) пройдено. Нет в старых сохранениях → false.
+  tutorialDone: boolean;
 }
 
 export interface SettingsData {
@@ -24,7 +26,14 @@ export interface SettingsData {
   sound: { master: number };
 }
 
-const DEFAULT_PROGRESS: ProgressData = { version: 2, unlocked: 1, last: 0, completed: [], stars: [] };
+const DEFAULT_PROGRESS: ProgressData = {
+  version: 2,
+  unlocked: 1,
+  last: 0,
+  completed: [],
+  stars: [],
+  tutorialDone: false,
+};
 const DEFAULT_SETTINGS: SettingsData = { version: 1, sound: { master: 1 } };
 
 /** Читает прогресс; отсутствует или битый JSON → дефолт. version 1 мигрирует в 2 (звёзды обнуляются). */
@@ -38,6 +47,7 @@ export function loadProgress(): ProgressData {
       last?: number;
       completed?: unknown[];
       stars?: unknown[];
+      tutorialDone?: unknown;
     };
     if (
       (data.version !== 1 && data.version !== 2) ||
@@ -53,6 +63,7 @@ export function loadProgress(): ProgressData {
       last: data.last,
       completed: data.completed.map(Boolean),
       stars: Array.isArray(data.stars) ? data.stars.map((s) => (typeof s === 'number' ? s : 0)) : [],
+      tutorialDone: data.tutorialDone === true,
     };
   } catch {
     // localStorage недоступен или данные повреждены — играем с чистого прогресса
@@ -80,6 +91,13 @@ export function markLevelCompleted(index: number): void {
   progress.completed[index] = true;
   progress.unlocked = Math.max(progress.unlocked, index + 2);
   progress.last = index + 1;
+  saveProgress(progress);
+}
+
+/** Отмечает обучение (шар перед уровнем 1) пройденным. */
+export function markTutorialCompleted(): void {
+  const progress = loadProgress();
+  progress.tutorialDone = true;
   saveProgress(progress);
 }
 

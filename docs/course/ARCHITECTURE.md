@@ -11,28 +11,35 @@
 | Слой | Файлы | Ответственность |
 |---|---|---|
 | Точка входа | [`main.ts`](../../src/main.ts), [`config.ts`](../../src/game/config.ts) | Создание игры, список и порядок сцен, физика, масштаб |
-| Сцены | [`MenuScene.ts`](../../src/game/MenuScene.ts), [`Match3Scene.ts`](../../src/game/Match3Scene.ts), [`LevelSelectScene.ts`](../../src/game/LevelSelectScene.ts), [`SkinOverlayScene.ts`](../../src/game/SkinOverlayScene.ts), [`SettingsOverlayScene.ts`](../../src/game/SettingsOverlayScene.ts) | Экраны и координация игрового мира |
+| Сцены | [`MenuScene.ts`](../../src/game/MenuScene.ts), [`Match3Scene.ts`](../../src/game/Match3Scene.ts), [`LevelSelectScene.ts`](../../src/game/LevelSelectScene.ts), [`SkinOverlayScene.ts`](../../src/game/SkinOverlayScene.ts), [`SettingsOverlayScene.ts`](../../src/game/SettingsOverlayScene.ts), [`PauseOverlayScene.ts`](../../src/game/PauseOverlayScene.ts) | Экраны и координация игрового мира |
 | Игровые объекты | [`ColorBall.ts`](../../src/game/ColorBall.ts), [`Hoop.ts`](../../src/game/Hoop.ts) | Цветные мячи match-3, корзина |
 | Уровни | [`levels.ts`](../../src/game/levels.ts) | Декларативное описание уровней (каркас под будущие уровни) |
 | Физика | [`matterStep.ts`](../../src/game/matterStep.ts) | Ручной шаг Matter (авто-апдейт отключён) |
 | Настройки | [`constants.ts`](../../src/game/constants.ts) | Все игровые параметры (числа) |
 | Данные | [`storage.ts`](../../src/game/storage.ts) | Прогресс и скин в `localStorage` |
-| Служебное | [`version.ts`](../../src/game/version.ts), [`analytics.ts`](../../src/game/analytics.ts), [`ballSkins.ts`](../../src/game/ballSkins.ts), [`Star.ts`](../../src/game/Star.ts), [`ui/MenuButton.ts`](../../src/game/ui/MenuButton.ts), [`ui/ToleranceSlider.ts`](../../src/game/ui/ToleranceSlider.ts) | Версия, телеметрия, генерация текстур, UI-компоненты, отрисовка звёзд |
+| Служебное | [`version.ts`](../../src/game/version.ts), [`analytics.ts`](../../src/game/analytics.ts), [`ballSkins.ts`](../../src/game/ballSkins.ts), [`Star.ts`](../../src/game/Star.ts), [`levelSnake.ts`](../../src/game/levelSnake.ts), [`ui/MenuButton.ts`](../../src/game/ui/MenuButton.ts) | Версия, телеметрия, генерация текстур, раскладка шаров уровней, UI-компоненты |
 
 ## Сцены (порядок в [`config.ts`](../../src/game/config.ts))
 
-- Первая в массиве сцена стартует автоматически. Сейчас это `MenuScene`.
-- «Играть» в меню запускает текущий геймплей — `Match3Scene`; «Уровни» — `LevelSelectScene`.
-- Оверлеи (`SkinOverlayScene`, `SettingsOverlayScene`) идут последними — рендерятся поверх.
+- Первая в массиве сцена стартует автоматически. Сейчас это `Match3Scene` (геймплей); пауза — по Esc/P.
+- Первый запуск (обучение не пройдено) начинается с обучения; после его прохождения — с последнего уровня.
+- «Играть» в меню запускает текущий уровень — `Match3Scene`; «Уровни» — `LevelSelectScene` (змейка из шаров: шар «Обучение» + 12 уровней).
+- Клик по открытому шару запускает `Match3Scene`: шар «Обучение» — две ступени (`tutorialStage`), уровень — `level`.
+- Победа — баскетбольный мяч в корзине: из корзины летит конфети, затем экран «Уровень пройден» (кнопки «Следующий»/«В меню»).
+- Esc/P в геймплее ставит игру на паузу: `Match3Scene` замирает (`scene.pause`), поверх — `PauseOverlayScene` с кнопками «Продолжить» и «Главное меню».
+- Оверлеи (`SkinOverlayScene`, `SettingsOverlayScene`, `PauseOverlayScene`) идут последними — рендерятся поверх.
 
 ```mermaid
 flowchart TB
   main[main.ts] --> config[config.ts]
-  config --> menu[MenuScene стартует первой]
-  config --> match3[Match3Scene текущий геймплей]
-  config --> levels[LevelSelectScene]
+  config --> match3[Match3Scene стартует первой]
+  config --> menu[MenuScene]
+  config --> levels[LevelSelectScene змейка из шаров]
   config --> skin[SkinOverlayScene оверлей]
   config --> settings[SettingsOverlayScene оверлей]
+  match3 -- Esc/P --> pause[PauseOverlayScene оверлей паузы]
+  pause -- Продолжить --> match3
+  pause -- Главное меню --> menu
   menu --> match3
   menu --> levels
   menu --> skin

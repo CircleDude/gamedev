@@ -1,35 +1,46 @@
 /**
- * Экран выбора уровней: сетка всех уровней из levels.ts.
- * Открытые (i < progress.unlocked) — кликабельны, пройденные — с галочкой,
- * закрытые — серые с замком, не кликабельны. «Назад» / Esc — в меню.
+ * Экран выбора уровней — «змейка» из шаров по синус-кривой.
+ * Первый шар — «Обучение», далее 12 уровней. Открытые/пройденные шары цветные
+ * и с номером, закрытые — тёмные и без надписи. Линия-связь (как у близких
+ * мячей match-3) рисуется между шаром и следующим, если шар пройден.
+ * Клик по цветному шару запускает уровень (или обучение); Esc/«Назад» — в меню.
  */
 
 import Phaser from 'phaser';
 import { MenuButton } from './ui/MenuButton';
-import { GAME_WIDTH } from './constants';
-import { LEVELS } from './levels';
-import { loadProgress, loadLevelStars, setLastLevel } from './storage';
-import { drawStarRow } from './Star';
+import { ensureSolidBallTexture } from './ballSkins';
+import {
+  GAME_WIDTH,
+  LEVEL_BALL_COLORS,
+  LEVEL_BALL_HOVER_SCALE,
+  LEVEL_BALL_LOCKED_ALPHA,
+  LEVEL_BALL_LOCKED_COLOR,
+  LEVEL_BALL_NUMBER_COLOR,
+  LEVEL_BALL_NUMBER_SIZE,
+  LEVEL_BALL_NUMBER_STROKE,
+  LEVEL_BALL_RADIUS,
+  LEVEL_BALL_TUTORIAL_COLOR,
+  LEVEL_BALL_TUTORIAL_MARK,
+} from './constants';
+import { LEVEL_NODES, type LevelNode } from './levels';
+import { drawBallLink, snakePositions, type SnakePoint } from './levelSnake';
+import { loadProgress, setLastLevel } from './storage';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
-
-// Сетка: колонок фиксированно, строки считаются из LEVELS.length.
-const COLS = 4;
-const TILE_WIDTH = 150;
-const TILE_HEIGHT = 64;
-const TILE_GAP_X = 26;
-const TILE_GAP_Y = 32;
-const GRID_TOP_Y = 160;
-
-const BACK_BUTTON_Y = 540;
+const BACK_BUTTON_Y = 560;
 const BACK_BUTTON_WIDTH = 220;
 
-// Закрытый уровень: приглушённые цвета, без инпута.
-const LOCKED_BG_COLOR = 0x334155;
-const LOCKED_STROKE_COLOR = 0x475569;
-const LOCKED_TEXT_COLOR = '#94a3b8';
-const DONE_MARK_COLOR = '#4ade80';
+/** Ключ текстуры закрытого (тёмного) шара — общий для всех закрытых уровней. */
+const LOCKED_TEXTURE_KEY = 'level-ball-locked';
+/** Размер текстуры шара: radius*2 + padding*2 (как в ensureSolidBallTexture). */
+const BALL_TEXTURE_SIZE = LEVEL_BALL_RADIUS * 2 + 8;
+
+/** Состояние узла змейки для отрисовки. */
+interface NodeState {
+  unlocked: boolean;
+  completed: boolean;
+}
 
 export class LevelSelectScene extends Phaser.Scene {
   constructor() {
@@ -38,6 +49,8 @@ export class LevelSelectScene extends Phaser.Scene {
 
   create(): void {
     const progress = loadProgress();
+    const states = this.buildStates(progress.unlocked, progress.completed, progress.tutorialDone);
+    const positions = snakePositions(LEVEL_NODES.length);
 
     this.add
       .text(GAME_WIDTH / 2, TITLE_Y, TITLE_TEXT, {
@@ -48,7 +61,11 @@ export class LevelSelectScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
 
-    this.createLevelGrid(progress.unlocked, progress.completed);
+    this.drawLinks(states, positions);
+    for (let i = 0; i < LEVEL_NODES.length; i++) {
+      this.createNode(LEVEL_NODES[i], i, positions[i], states[i]);
+    }
+    this.highlightCurrent(states, positions);
 
     new MenuButton(this, GAME_WIDTH / 2, BACK_BUTTON_Y, {
       label: 'Назад',
@@ -61,65 +78,116 @@ export class LevelSelectScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-ESC', () => this.scene.start('MenuScene'));
   }
 
-  private createLevelGrid(unlocked: number, completed: boolean[]): void {
-    const gridWidth = COLS * TILE_WIDTH + (COLS - 1) * TILE_GAP_X;
-    const startX = (GAME_WIDTH - gridWidth) / 2 + TILE_WIDTH / 2;
-
-    for (let i = 0; i < LEVELS.length; i++) {
-      const col = i % COLS;
-      const row = Math.floor(i / COLS);
-      const x = startX + col * (TILE_WIDTH + TILE_GAP_X);
-      const y = GRID_TOP_Y + row * (TILE_HEIGHT + TILE_GAP_Y);
-      if (i < unlocked) {
-        this.createUnlockedTile(i, x, y, completed[i] === true);
-      } else {
-        this.createLockedTile(i, x, y);
+  /** Состояние каждого узла: открыт (цветной) и пройден (связь с следующим). */
+  private buildStates(unlocked: number, completed: boolean[], tutorialDone: boolean): NodeState[] {
+    return LEVEL_NODES.map((node) => {
+      if (node.kind === 'tutorial') {
+        return { unlocked: true, completed: tutorialDone };
       }
-    }
-  }
-
-  /** Открытый уровень: номер слева, звёзды по центру, клик → Match3Scene; пройденный — с галочкой. */
-  private createUnlockedTile(index: number, x: number, y: number, done: boolean): void {
-    new MenuButton(this, x, y, {
-      label: `${index + 1}`,
-      labelOffsetX: -TILE_WIDTH / 2 + 16,
-      width: TILE_WIDTH,
-      height: TILE_HEIGHT,
-      withPhysics: false,
-      onClick: () => {
-        setLastLevel(index);
-        this.registry.set('level', index);
-        this.scene.start('Match3Scene');
-      },
+      const levelIndex = node.levelIndex ?? 0;
+      return {
+        unlocked: levelIndex < unlocked,
+        completed: completed[levelIndex] === true,
+      };
     });
-    // Звёзды уровня: собранная — закрашена, несобранная — только обводка.
-    const starCount = LEVELS[index].stars?.length ?? 0;
-    if (starCount > 0) {
-      drawStarRow(this, x + 8, y, starCount, loadLevelStars(index));
-    }
-    if (done) {
-      this.add
-        .text(x + TILE_WIDTH / 2 - 16, y - TILE_HEIGHT / 2 + 10, '✓', {
-          fontFamily: 'system-ui, sans-serif',
-          fontSize: '22px',
-          fontStyle: 'bold',
-          color: DONE_MARK_COLOR,
-        })
-        .setOrigin(0.5, 0.5);
+  }
+
+  /** Связь рисуется между шаром и следующим, если шар пройден (тёмные не связаны). */
+  private drawLinks(states: NodeState[], positions: SnakePoint[]): void {
+    const graphics = this.add.graphics();
+    graphics.setDepth(0);
+    for (let i = 0; i < states.length - 1; i++) {
+      if (!states[i].completed) continue;
+      const color = this.nodeColor(i);
+      drawBallLink(graphics, positions[i].x, positions[i].y, positions[i + 1].x, positions[i + 1].y, color);
     }
   }
 
-  /** Закрытый уровень: серый прямоугольник с номером и замком, без инпута. */
-  private createLockedTile(index: number, x: number, y: number): void {
+  /** Цвет шара узла: «Обучение» — отдельный, уровни — по палитре. */
+  private nodeColor(index: number): number {
+    const node = LEVEL_NODES[index];
+    if (node.kind === 'tutorial') return LEVEL_BALL_TUTORIAL_COLOR;
+    return LEVEL_BALL_COLORS[(node.levelIndex ?? 0) % LEVEL_BALL_COLORS.length];
+  }
+
+  /** Шар узла: цветной с номером (открыт) или тёмный без надписи (закрыт). */
+  private createNode(node: LevelNode, index: number, pos: SnakePoint, state: NodeState): void {
+    const radius = LEVEL_BALL_RADIUS;
+    if (!state.unlocked) {
+      ensureSolidBallTexture(this, LOCKED_TEXTURE_KEY, LEVEL_BALL_LOCKED_COLOR, radius);
+      this.add.image(pos.x, pos.y, LOCKED_TEXTURE_KEY).setAlpha(LEVEL_BALL_LOCKED_ALPHA).setDepth(1);
+      return;
+    }
+
+    const color = this.nodeColor(index);
+    const key = ensureSolidBallTexture(this, `level-ball-${color}`, color, radius);
+    const ball = this.add.image(pos.x, pos.y, key).setDepth(1);
+
+    // Номер уровня / метка обучения поверх шара.
     this.add
-      .rectangle(x, y, TILE_WIDTH, TILE_HEIGHT, LOCKED_BG_COLOR, 0.45)
-      .setStrokeStyle(2, LOCKED_STROKE_COLOR);
-    this.add
-      .text(x, y, `🔒 ${index + 1}`, {
+      .text(pos.x, pos.y, this.nodeLabel(node), {
         fontFamily: 'system-ui, sans-serif',
-        fontSize: '22px',
-        color: LOCKED_TEXT_COLOR,
+        fontSize: `${LEVEL_BALL_NUMBER_SIZE}px`,
+        fontStyle: 'bold',
+        color: LEVEL_BALL_NUMBER_COLOR,
+        stroke: LEVEL_BALL_NUMBER_STROKE,
+        strokeThickness: 3,
       })
-      .setOrigin(0.5, 0.5);
+      .setOrigin(0.5, 0.5)
+      .setDepth(2);
+
+    this.makeInteractive(ball, node);
+  }
+
+  /** Надпись на шаре: номер уровня или метка обучения. */
+  private nodeLabel(node: LevelNode): string {
+    return node.kind === 'tutorial' ? LEVEL_BALL_TUTORIAL_MARK : `${(node.levelIndex ?? 0) + 1}`;
+  }
+
+  /** Клик по цветному шару запускает обучение или уровень. */
+  private makeInteractive(ball: Phaser.GameObjects.Image, node: LevelNode): void {
+    ball.setInteractive(
+      new Phaser.Geom.Circle(BALL_TEXTURE_SIZE / 2, BALL_TEXTURE_SIZE / 2, LEVEL_BALL_RADIUS),
+      Phaser.Geom.Circle.Contains,
+    );
+    ball.on('pointerover', () => ball.setScale(LEVEL_BALL_HOVER_SCALE));
+    ball.on('pointerout', () => ball.setScale(1));
+    ball.on('pointerup', () => this.startNode(node));
+  }
+
+  /** Запуск обучения (ступень 0) или уровня; сцена геймплея читает registry. */
+  private startNode(node: LevelNode): void {
+    if (node.kind === 'tutorial') {
+      this.registry.set('tutorialStage', 0);
+      this.registry.set('level', 0);
+    } else {
+      const levelIndex = node.levelIndex ?? 0;
+      this.registry.set('tutorialStage', undefined);
+      this.registry.set('level', levelIndex);
+      setLastLevel(levelIndex);
+    }
+    this.scene.start('Match3Scene');
+  }
+
+  /** Пульсирующее кольцо вокруг последнего открытого узла («текущий уровень»). */
+  private highlightCurrent(states: NodeState[], positions: SnakePoint[]): void {
+    let current = -1;
+    for (let i = 0; i < states.length; i++) {
+      if (states[i].unlocked) current = i;
+    }
+    if (current < 0) return;
+    const ring = this.add
+      .circle(positions[current].x, positions[current].y, LEVEL_BALL_RADIUS + 6, 0x000000, 0)
+      .setStrokeStyle(3, 0xffffff, 0.9)
+      .setDepth(0);
+    this.tweens.add({
+      targets: ring,
+      scaleX: 1.12,
+      scaleY: 1.12,
+      alpha: 0.5,
+      yoyo: true,
+      repeat: -1,
+      duration: 700,
+    });
   }
 }

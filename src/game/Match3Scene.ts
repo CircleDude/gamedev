@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { ColorBall } from './ColorBall';
 import { Hoop } from './Hoop';
+import { MenuButton } from './ui/MenuButton';
 import {
   BALL_SKINS,
   ensureBallTexture,
@@ -12,13 +13,18 @@ import {
   BALL_RADIUS,
   BALL_RESTING_THRESH,
   COLOR_BALL_RADIUS,
+  CONFETTI_COLORS,
+  CONFETTI_COUNT,
+  CONFETTI_DELAY_MS,
+  CONFETTI_GRAVITY_Y,
+  CONFETTI_LIFETIME,
+  CONFETTI_SPEED_MAX,
+  CONFETTI_SPEED_MIN,
   GRAVITY_Y,
   MATCH3_AIM_DESCENT_MS,
   MATCH3_AIM_SPAWN_Y,
   MATCH3_AIM_Y,
   MATCH3_CLOSE_TOLERANCE,
-  MATCH3_CLOSE_TOLERANCE_MAX,
-  MATCH3_CLOSE_TOLERANCE_MIN,
   MATCH3_CUP_FUNNEL_Y,
   MATCH3_CUP_LEFT_X,
   MATCH3_CUP_RIGHT_X,
@@ -31,11 +37,17 @@ import {
   MATCH3_HOOP_RING_X,
   MATCH3_HOOP_RING_Y,
   MATCH3_INITIAL_BALLS,
+  MATCH3_LEVEL_BALLS,
+  MATCH3_LEVEL_COLORS,
+  MATCH3_LINK_HALO_DARKEN,
+  MATCH3_LINK_HALO_EXTRA,
+  MATCH3_LINK_WIDTH,
   MATCH3_MIN_MATCH,
   MATCH3_PALETTE,
   MATCH3_PARTICLE_COUNT,
   MATCH3_PARTICLE_LIFETIME,
   MATCH3_PARTICLE_RADIUS,
+  MATCH3_RANDOM_FROM_LEVEL,
   MATCH3_RESPAWN_DELAY_MS,
   MATCH3_RESPAWN_MARGIN,
   MATCH3_RESPAWN_SPAWN_Y,
@@ -46,11 +58,10 @@ import {
   WALL_EDGE_COLOR,
   WALL_FRICTION,
   WALL_RESTITUTION,
-  setMatch3CloseTolerance,
 } from './constants';
-import type { HoopConfig } from './levels';
+import { LEVELS, TUTORIAL_STAGES, type HoopConfig, type TutorialStageConfig } from './levels';
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
-import { ToleranceSlider } from './ui/ToleranceSlider';
+import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel } from './storage';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
 const MATCH3_HOOP: HoopConfig = {
@@ -62,6 +73,8 @@ const MATCH3_HOOP: HoopConfig = {
 
 /** Число колонок в стартовой сетке цветных мячей (остальное — ряды). */
 const MATCH3_COLUMNS = 4;
+/** Число колонок случайного наполнения стакана (уровни после 4-го). */
+const MATCH3_RANDOM_COLUMNS = 6;
 /** Зазор между мячами стартовой сетки, px. */
 const MATCH3_SPAWN_GAP = 4;
 
@@ -85,6 +98,17 @@ export class Match3Scene extends Phaser.Scene {
   private phase: Match3Phase = 'basketball';
   private hoop!: Hoop;
 
+  /** Уровень, запущенный в этой сессии (индекс в LEVELS). */
+  private levelIndex = 0;
+  /** Номер ступени обучения или null, если это обычный уровень. */
+  private tutorialStage: number | null = null;
+  /** Конфиг текущей ступени обучения (стартовые мячи и разрешённые цвета). */
+  private tutorialConfig: TutorialStageConfig | null = null;
+  /** Разрешённые цвета броска в обучении или null (без ограничений). */
+  private tutorialAllowedColors: number[] | null = null;
+  /** Победа уже засчитана — ввод и повторная проверка отключаются. */
+  private won = false;
+
   /** Цветные мячи стакана (участники match-3). */
   private liveBalls: ColorBall[] = [];
   /** Свободные баскетбольные мячи (только физика; вне match-3). */
@@ -100,6 +124,12 @@ export class Match3Scene extends Phaser.Scene {
   private respawnQueue = new Map<ColorBall, number>();
 
   private colorThrowIndex = 0;
+  /** Сколько цветов палитры играет на текущем уровне (3–6, см. MATCH3_LEVEL_COLORS). */
+  private activeColorCount = MATCH3_PALETTE.length;
+  /** Случайный режим (уровни после 4-го): случайные стартовые мячи и цвет броска. */
+  private randomBalls = false;
+  /** Сколько цветных мячей лежит в стакане на старте уровня (см. MATCH3_LEVEL_BALLS). */
+  private initialBallCount = MATCH3_INITIAL_BALLS;
   private basketballTextureKey = '';
   private highlightTextureKey = '';
   private particleTextureKey = '';
@@ -117,38 +147,29 @@ export class Match3Scene extends Phaser.Scene {
   private aimDescending = false;
   /** Радиус следующего мяча (зависит от фазы). */
   private aimRadius = BALL_RADIUS;
+  /** Цвет, показанный на мяче-прицеле; при сбросе используется именно он. */
+  private aimColorIndex = 0;
 
   /** Слой соединительных линий близких мячей одного цвета (перерисовка за кадр). */
   private matchLines!: Phaser.GameObjects.Graphics;
 
-  /** Тестовый слайдер допуска близости (см. createToleranceSlider). */
-  private toleranceSlider?: ToleranceSlider;
-
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
     if (!pointer.leftButtonDown()) return;
-    // Клик по открытой панели тест-слайдера не должен ронять мяч.
-    if (
-      this.toleranceSlider?.isVisible() &&
-      this.toleranceSlider.containsPoint(pointer.worldX, pointer.worldY)
-    ) {
-      return;
-    }
     this.dropAimBall();
   };
   /** Пробел — сбросить мяч-прицел в стакан. */
   private readonly onDropKey = (): void => this.dropAimBall();
 
-  /** Показать/скрыть тестовый слайдер допуска (клавиша T). */
-  private readonly onToggleToleranceSlider = (): void => {
-    const slider = this.toleranceSlider;
-    if (!slider) return;
-    slider.setVisible(!slider.isVisible());
-  };
-
-  /** Esc или P — выйти в главное меню (игра стартует сразу с геймплея). */
-  private readonly onOpenMenu = (): void => {
-    this.scene.start('MenuScene');
+  /**
+   * Esc или P — поставить игру на паузу: текущая сцена замирает (update и
+   * физика останавливаются), поверх неё открывается PauseOverlayScene с
+   * кнопками «Продолжить» и «Главное меню».
+   */
+  private readonly onPause = (): void => {
+    if (this.won) return;
+    this.scene.pause();
+    this.scene.launch('PauseOverlayScene');
   };
 
   constructor() {
@@ -165,6 +186,37 @@ export class Match3Scene extends Phaser.Scene {
     this.adjacency = new Map();
     this.pendingRemoval = new Map();
     this.respawnQueue = new Map();
+
+    // Уровень/ступень обучения задаёт меню или выбор уровней. Если не задано ничего
+    // (первый запуск игры) — ведём в обучение, а после его прохождения — на последний уровень.
+    this.won = false;
+    const progress = loadProgress();
+    const explicitStage = this.registry.get('tutorialStage') as number | undefined;
+    const explicitLevel = this.registry.get('level') as number | undefined;
+    if (typeof explicitStage !== 'number' && explicitLevel === undefined) {
+      if (!progress.tutorialDone) {
+        this.registry.set('tutorialStage', 0);
+      } else {
+        this.registry.set('level', progress.last);
+      }
+    }
+    this.levelIndex = (this.registry.get('level') as number | undefined) ?? 0;
+    const stage = this.registry.get('tutorialStage') as number | undefined;
+    this.tutorialStage = typeof stage === 'number' ? stage : null;
+    this.tutorialConfig =
+      this.tutorialStage !== null ? TUTORIAL_STAGES[this.tutorialStage] ?? null : null;
+    this.tutorialAllowedColors = this.tutorialConfig ? this.tutorialConfig.allowedColors : null;
+    // Число цветов растёт с прогрессом (3 → 4 → 5 → 6), см. MATCH3_LEVEL_COLORS.
+    this.activeColorCount = MATCH3_LEVEL_COLORS[this.levelIndex] ?? MATCH3_PALETTE.length;
+    // Уровни после 4-го (индекс >= 4) наполняются случайно: и стартовые мячи
+    // в стакане, и цвет сбрасываемого мяча. Обучение и уровни 1–4 — как есть.
+    this.randomBalls =
+      this.tutorialStage === null && this.levelIndex >= MATCH3_RANDOM_FROM_LEVEL;
+    // Число стартовых мячей растёт с уровнем (см. MATCH3_LEVEL_BALLS).
+    this.initialBallCount = MATCH3_LEVEL_BALLS[this.levelIndex] ?? MATCH3_INITIAL_BALLS;
+    if (this.tutorialStage === null) {
+      setLastLevel(this.levelIndex);
+    }
 
     // Один Graphics-слой для соединительных линий близких мячей;
     // очищается и перерисовывается каждый кадр (см. updateCloseLinks).
@@ -206,7 +258,6 @@ export class Match3Scene extends Phaser.Scene {
     this.spawnInitialBalls();
     this.createAimBall();
     this.createHint();
-    this.createToleranceSlider();
     this.setupInput();
   }
 
@@ -224,6 +275,7 @@ export class Match3Scene extends Phaser.Scene {
     this.updateCloseLinks();
     this.processPendingRemovals();
     this.runMatchDetection();
+    if (!this.won) this.checkWin();
   }
 
   // --- Стакан, воронка, кольцо ---
@@ -233,8 +285,8 @@ export class Match3Scene extends Phaser.Scene {
     const cupLen = MATCH3_CUP_FUNNEL_Y - MATCH3_CUP_TOP_Y;
     const cupMidY = (MATCH3_CUP_TOP_Y + MATCH3_CUP_FUNNEL_Y) / 2;
     // Вертикальные стены: внутренние кромки на CUP_LEFT_X / CUP_RIGHT_X.
-    this.addWall(MATCH3_CUP_LEFT_X - t / 2, cupMidY, t, cupLen);
-    this.addWall(MATCH3_CUP_RIGHT_X + t / 2, cupMidY, t, cupLen);
+    this.addWallBody(MATCH3_CUP_LEFT_X - t / 2, cupMidY, t, cupLen);
+    this.addWallBody(MATCH3_CUP_RIGHT_X + t / 2, cupMidY, t, cupLen);
 
     // Воронка: внутренние кромки от нижних углов стакана к зазору над тоннелем.
     const gapLeftX = MATCH3_HOOP_RING_X - MATCH3_FUNNEL_GAP / 2;
@@ -245,15 +297,17 @@ export class Match3Scene extends Phaser.Scene {
     // Тоннель из стенок: вертикально от зазора воронки к верхней кромке корзины.
     const tunnelLen = MATCH3_HOOP_RING_Y - MATCH3_TUNNEL_TOP_Y;
     const tunnelMidY = (MATCH3_TUNNEL_TOP_Y + MATCH3_HOOP_RING_Y) / 2;
-    this.addWall(gapLeftX - t / 2, tunnelMidY, t, tunnelLen);
-    this.addWall(gapRightX + t / 2, tunnelMidY, t, tunnelLen);
+    this.addWallBody(gapLeftX - t / 2, tunnelMidY, t, tunnelLen);
+    this.addWallBody(gapRightX + t / 2, tunnelMidY, t, tunnelLen);
+
+    // Единый визуал стенок (рисуется поверх физики двумя цельными полотнами).
+    this.drawCupWalls();
   }
 
-  /** Вертикальная статическая стена + визуал в стиле стен арены. */
-  private addWall(cx: number, cy: number, w: number, h: number): void {
+  /** Вертикальное статическое тело стены (визуал рисуется целиком, см. drawCupWalls). */
+  private addWallBody(cx: number, cy: number, w: number, h: number): void {
     const opts = { isStatic: true, restitution: WALL_RESTITUTION, friction: WALL_FRICTION };
     this.matter.add.rectangle(cx, cy, w, h, opts);
-    this.add.rectangle(cx, cy, w, h, WALL_COLOR).setStrokeStyle(2, WALL_EDGE_COLOR);
   }
 
   /**
@@ -274,11 +328,11 @@ export class Match3Scene extends Phaser.Scene {
     const len = Math.hypot(dx, dy) || 1;
     const ox = (-dy / len) * outward * (t / 2);
     const oy = (dx / len) * outward * (t / 2);
-    this.addSlantedWall(ax + ox, ay + oy, bx + ox, by + oy, t);
+    this.addSlantedWallBody(ax + ox, ay + oy, bx + ox, by + oy, t);
   }
 
-  /** Наклонная статическая стена по центральной линии (x1,y1)→(x2,y2). */
-  private addSlantedWall(
+  /** Наклонное статическое тело стены по центральной линии (x1,y1)→(x2,y2). */
+  private addSlantedWallBody(
     x1: number,
     y1: number,
     x2: number,
@@ -294,37 +348,133 @@ export class Match3Scene extends Phaser.Scene {
     const angle = Math.atan2(-dx, dy);
     const opts = { isStatic: true, restitution: WALL_RESTITUTION, friction: WALL_FRICTION, angle };
     this.matter.add.rectangle(cx, cy, thickness, len, opts);
-    this.add
-      .rectangle(cx, cy, thickness, len, WALL_COLOR)
-      .setStrokeStyle(2, WALL_EDGE_COLOR)
-      .setRotation(angle);
+  }
+
+  /**
+   * Рисует стакан как два цельных полотна (левое и правое), а не набор
+   * отдельных полос. Внутренняя кромка каждого полотна — ломаная по контуру
+   * стакана, наружная — та же ломаная, смещённая наружу на толщину стены
+   * (со «митральными» стыками). Так на углах нет разрывов и наложений.
+   */
+  private drawCupWalls(): void {
+    const gapLeftX = MATCH3_HOOP_RING_X - MATCH3_FUNNEL_GAP / 2;
+    const innerLeft: WallPoint[] = [
+      { x: MATCH3_CUP_LEFT_X, y: MATCH3_CUP_TOP_Y },
+      { x: MATCH3_CUP_LEFT_X, y: MATCH3_CUP_FUNNEL_Y },
+      { x: gapLeftX, y: MATCH3_TUNNEL_TOP_Y },
+      { x: gapLeftX, y: MATCH3_HOOP_RING_Y },
+    ];
+    const outerLeft = offsetPolyline(innerLeft, MATCH3_CUP_WALL_THICKNESS, 1);
+    const leftPanel: WallPoint[] = [...innerLeft, ...outerLeft.slice().reverse()];
+    // Правое полотно — зеркальное отражение левого относительно центра кольца.
+    const rightPanel: WallPoint[] = leftPanel.map((p) => ({
+      x: 2 * MATCH3_HOOP_RING_X - p.x,
+      y: p.y,
+    }));
+
+    const graphics = this.add.graphics();
+    this.drawWallPanel(graphics, leftPanel);
+    this.drawWallPanel(graphics, rightPanel);
+  }
+
+  /** Заливка и контур одного цельного полотна стены (в стиле стен арены). */
+  private drawWallPanel(graphics: Phaser.GameObjects.Graphics, points: WallPoint[]): void {
+    graphics.fillStyle(WALL_COLOR, 1);
+    graphics.lineStyle(2, WALL_EDGE_COLOR, 1);
+    graphics.beginPath();
+    graphics.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      graphics.lineTo(points[i].x, points[i].y);
+    }
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
   }
 
   // --- Наполнение стакана ---
 
   private spawnInitialBalls(): void {
+    if (this.tutorialConfig) {
+      this.spawnTutorialBalls(this.tutorialConfig.initialColors);
+      return;
+    }
+    if (this.randomBalls) {
+      this.spawnRandomBalls();
+      return;
+    }
     const spacing = COLOR_BALL_RADIUS * 2 + MATCH3_SPAWN_GAP;
     const centerX = (MATCH3_CUP_LEFT_X + MATCH3_CUP_RIGHT_X) / 2;
     const bottomY = MATCH3_CUP_FUNNEL_Y - COLOR_BALL_RADIUS - 6;
     const startX = centerX - ((MATCH3_COLUMNS - 1) * spacing) / 2;
-    for (let i = 0; i < MATCH3_INITIAL_BALLS; i++) {
+    for (let i = 0; i < this.initialBallCount; i++) {
       const col = i % MATCH3_COLUMNS;
       const row = Math.floor(i / MATCH3_COLUMNS);
       const x = startX + col * spacing;
       const y = bottomY - row * spacing;
-      const colorIndex = i % MATCH3_PALETTE.length;
-      const ball = new ColorBall(
-        this,
-        x,
-        y,
-        this.colorTextureKeys[colorIndex],
-        this.highlightTextureKey,
-        colorIndex,
-        COLOR_BALL_RADIUS,
-      );
-      this.liveBalls.push(ball);
-      this.bodyMap.set(ball.getBodyId(), ball);
+      this.spawnColorBall(x, y, i % this.activeColorCount);
     }
+  }
+
+  /** Стартовые мячи обучения: заданные цвета в один ряд внизу стакана. */
+  private spawnTutorialBalls(colors: number[]): void {
+    const spacing = COLOR_BALL_RADIUS * 2 + MATCH3_SPAWN_GAP;
+    const centerX = (MATCH3_CUP_LEFT_X + MATCH3_CUP_RIGHT_X) / 2;
+    const bottomY = MATCH3_CUP_FUNNEL_Y - COLOR_BALL_RADIUS - 6;
+    const startX = centerX - ((colors.length - 1) * spacing) / 2;
+    for (let i = 0; i < colors.length; i++) {
+      this.spawnColorBall(startX + i * spacing, bottomY, colors[i]);
+    }
+  }
+
+  /**
+   * Случайное наполнение стакана (уровни после 4-го): мячи уже лежат в стакане
+   * на старте, но их цвета и раскладка по столбцам случайны. Каждая колонка
+   * заполняется снизу вверх, поэтому мячи стоят на опоре и не падают сверху —
+   * зазор воронки закрыт с первого кадра, сразу забить баскетбольный мяч нельзя.
+   */
+  private spawnRandomBalls(): void {
+    const spacing = COLOR_BALL_RADIUS * 2 + MATCH3_SPAWN_GAP;
+    const centerX = (MATCH3_CUP_LEFT_X + MATCH3_CUP_RIGHT_X) / 2;
+    const bottomY = MATCH3_CUP_FUNNEL_Y - COLOR_BALL_RADIUS - 6;
+    const startX = centerX - ((MATCH3_RANDOM_COLUMNS - 1) * spacing) / 2;
+    // Сколько рядов влезает в стакан над нижним рядом.
+    const maxRows =
+      Math.floor((bottomY - (MATCH3_CUP_TOP_Y + COLOR_BALL_RADIUS)) / spacing) + 1;
+
+    // Слоты колонок (каждая колонка повторяется maxRows раз) перемешиваем:
+    // число мячей в колонках случайно, но не больше maxRows и снизу вверх.
+    const slots: number[] = [];
+    for (let col = 0; col < MATCH3_RANDOM_COLUMNS; col++) {
+      for (let row = 0; row < maxRows; row++) slots.push(col);
+    }
+    Phaser.Utils.Array.Shuffle(slots);
+
+    const heightInColumn = new Array<number>(MATCH3_RANDOM_COLUMNS).fill(0);
+    const count = Math.min(this.initialBallCount, slots.length);
+    for (let i = 0; i < count; i++) {
+      const col = slots[i];
+      const row = heightInColumn[col];
+      heightInColumn[col] += 1;
+      const x = startX + col * spacing;
+      const y = bottomY - row * spacing;
+      const color = Phaser.Math.Between(0, this.activeColorCount - 1);
+      this.spawnColorBall(x, y, color);
+    }
+  }
+
+  /** Создаёт цветной мяч, добавляет его в liveBalls и карту тел. */
+  private spawnColorBall(x: number, y: number, colorIndex: number): void {
+    const ball = new ColorBall(
+      this,
+      x,
+      y,
+      this.colorTextureKeys[colorIndex],
+      this.highlightTextureKey,
+      colorIndex,
+      COLOR_BALL_RADIUS,
+    );
+    this.liveBalls.push(ball);
+    this.bodyMap.set(ball.getBodyId(), ball);
   }
 
   // --- Мяч-прицел и сброс в стакан ---
@@ -352,8 +502,8 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     this.aimRadius = COLOR_BALL_RADIUS;
-    const index = this.colorThrowIndex % MATCH3_PALETTE.length;
-    this.aimImage.setTexture(this.colorTextureKeys[index]);
+    this.aimColorIndex = this.throwColorIndex();
+    this.aimImage.setTexture(this.colorTextureKeys[this.aimColorIndex]);
   }
 
   /**
@@ -388,6 +538,7 @@ export class Match3Scene extends Phaser.Scene {
    * следующий прицел — он снова спускается сверху.
    */
   private dropAimBall(): void {
+    if (this.won) return;
     const spawnX = this.aimImage.x;
     const spawnY = this.aimImage.y;
     if (this.phase === 'basketball') {
@@ -406,7 +557,7 @@ export class Match3Scene extends Phaser.Scene {
       // до попадания в стакан баскетбольный мяч можно было бы «дюпнуть».
       this.switchToColorPhase();
     } else {
-      const index = this.colorThrowIndex % MATCH3_PALETTE.length;
+      const index = this.aimColorIndex;
       const ball = new ColorBall(
         this,
         spawnX,
@@ -426,18 +577,30 @@ export class Match3Scene extends Phaser.Scene {
     this.startAimDescent();
   }
 
+  /** Цвет следующего цветного броска с учётом ограничений обучения. */
+  private throwColorIndex(): number {
+    if (this.tutorialAllowedColors && this.tutorialAllowedColors.length > 0) {
+      return this.tutorialAllowedColors[this.colorThrowIndex % this.tutorialAllowedColors.length];
+    }
+    // Уровни после 4-го: следующий цвет выбирается случайно.
+    if (this.randomBalls) {
+      return Phaser.Math.Between(0, this.activeColorCount - 1);
+    }
+    return this.colorThrowIndex % this.activeColorCount;
+  }
+
   /** Пробел и ЛКМ — сброс мяча; обработчики снимаются при shutdown сцены. */
   private setupInput(): void {
     this.input.on('pointerdown', this.onPointerDown);
     const keyboard = this.input.keyboard;
     keyboard?.on('keydown-SPACE', this.onDropKey);
-    keyboard?.on('keydown-ESC', this.onOpenMenu);
-    keyboard?.on('keydown-P', this.onOpenMenu);
+    keyboard?.on('keydown-ESC', this.onPause);
+    keyboard?.on('keydown-P', this.onPause);
     this.events.once('shutdown', () => {
       this.input.off('pointerdown', this.onPointerDown);
       keyboard?.off('keydown-SPACE', this.onDropKey);
-      keyboard?.off('keydown-ESC', this.onOpenMenu);
-      keyboard?.off('keydown-P', this.onOpenMenu);
+      keyboard?.off('keydown-ESC', this.onPause);
+      keyboard?.off('keydown-P', this.onPause);
     });
   }
 
@@ -497,14 +660,16 @@ export class Match3Scene extends Phaser.Scene {
    * связи устаревают каждый кадр — их перестраиваем целиком в update().
    *
    * Порог близости: расстояние между центрами ≤ r1 + r2 + MATCH3_CLOSE_TOLERANCE
-   * (для одинаковых радиусов = 2*r + допуск). Допуск читается в рантайме,
-   * поэтому его можно менять на лету (UI-слайдер).
+   * (для одинаковых радиусов = 2*r + допуск).
    */
   private updateCloseLinks(): void {
     this.adjacency.clear();
     this.matchLines.clear();
 
     const balls = this.liveBalls;
+    // Собранные рёбра: рисуем в два прохода (сначала окантовка, потом линии),
+    // чтобы цветная линия одного ребра не перекрывалась окантовкой другого.
+    const links: { x1: number; y1: number; x2: number; y2: number; color: number }[] = [];
     // В граф входят и уже помеченные (matched) мячи: пока группа подсвечена и
     // ждёт удаления, подошедшие мячи того же цвета должны к ней присоединяться,
     // чтобы вся группа из 3+ исчезла целиком.
@@ -526,10 +691,29 @@ export class Match3Scene extends Phaser.Scene {
         this.adjacency.get(idA)!.add(idB);
         this.adjacency.get(idB)!.add(idA);
 
-        // Линия цветом мячей, толщиной в треть их диаметра.
-        this.matchLines.lineStyle((a.radius * 2) / 3, MATCH3_PALETTE[a.colorIndex], 1);
-        this.matchLines.lineBetween(a.getX(), a.getY(), b.getX(), b.getY());
+        links.push({
+          x1: a.getX(),
+          y1: a.getY(),
+          x2: b.getX(),
+          y2: b.getY(),
+          color: MATCH3_PALETTE[a.colorIndex],
+        });
       }
+    }
+
+    // 1) Тёмная окантовка — чуть шире линии, даёт контраст на светлых мячах.
+    for (const link of links) {
+      this.matchLines.lineStyle(
+        MATCH3_LINK_WIDTH + MATCH3_LINK_HALO_EXTRA,
+        darkenColor(link.color, MATCH3_LINK_HALO_DARKEN),
+        1,
+      );
+      this.matchLines.lineBetween(link.x1, link.y1, link.x2, link.y2);
+    }
+    // 2) Цветная линия поверх окантовки — в 1.5 раза шире прежней.
+    for (const link of links) {
+      this.matchLines.lineStyle(MATCH3_LINK_WIDTH, link.color, 1);
+      this.matchLines.lineBetween(link.x1, link.y1, link.x2, link.y2);
     }
   }
 
@@ -646,58 +830,232 @@ export class Match3Scene extends Phaser.Scene {
     this.time.delayedCall(MATCH3_PARTICLE_LIFETIME + 100, () => emitter.destroy());
   }
 
+  // --- Победа ---
+
+  /** Победа: баскетбольный мяч провалился в корзину внизу. */
+  private checkWin(): void {
+    for (const ball of this.freeBasketballs) {
+      const body = ball.getBody();
+      if (this.hoop.score(body.position.x, body.position.y, body.velocity.y)) {
+        this.onWin();
+        return;
+      }
+    }
+  }
+
+  /** Засчитывает победу: конфети из корзины, прогресс и экран завершения. */
+  private onWin(): void {
+    this.won = true;
+    this.spawnConfetti();
+    if (this.tutorialStage === null) {
+      markLevelCompleted(this.levelIndex);
+    }
+    this.time.delayedCall(CONFETTI_DELAY_MS, () => this.showWinOverlay());
+  }
+
+  /** Разноцветное конфети, вылетающее из корзины. */
+  private spawnConfetti(): void {
+    const emitter = this.add.particles(
+      MATCH3_HOOP.ringX,
+      MATCH3_HOOP.ringY,
+      this.particleTextureKey,
+      {
+        speed: { min: CONFETTI_SPEED_MIN, max: CONFETTI_SPEED_MAX },
+        angle: { min: 200, max: 340 }, // разлёт вверх
+        gravityY: CONFETTI_GRAVITY_Y,
+        lifespan: CONFETTI_LIFETIME,
+        scale: { start: 1.4, end: 0.4 },
+        rotate: { min: 0, max: 360 },
+        tint: CONFETTI_COLORS,
+        emitting: false,
+      },
+    );
+    emitter.setDepth(10);
+    emitter.explode(CONFETTI_COUNT);
+    this.time.delayedCall(CONFETTI_LIFETIME + 200, () => emitter.destroy());
+  }
+
+  /** Экран завершения: заголовок и кнопки перехода. */
+  private showWinOverlay(): void {
+    const { width, height } = this.scale;
+    this.add
+      .rectangle(width / 2, height / 2, width, height, 0x0f172a, 0.72)
+      .setInteractive()
+      .setDepth(20);
+
+    const content = this.winOverlayContent();
+    this.add
+      .text(width / 2, height / 2 - 70, content.title, {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '32px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5, 0.5)
+      .setDepth(21);
+
+    const primary = new MenuButton(this, width / 2, height / 2 + 10, {
+      label: content.primary.label,
+      width: 280,
+      height: 56,
+      withPhysics: false,
+      onClick: content.primary.action,
+    });
+    primary.container.setDepth(21);
+
+    if (content.showMenu) {
+      const menu = new MenuButton(this, width / 2, height / 2 + 86, {
+        label: 'В меню',
+        width: 280,
+        height: 56,
+        withPhysics: false,
+        onClick: () => this.scene.start('MenuScene'),
+      });
+      menu.container.setDepth(21);
+    }
+  }
+
+  /** Текст и главная кнопка экрана завершения (уровень или ступень обучения). */
+  private winOverlayContent(): {
+    title: string;
+    primary: { label: string; action: () => void };
+    showMenu: boolean;
+  } {
+    if (this.tutorialStage !== null) {
+      const isLastStage = this.tutorialStage >= TUTORIAL_STAGES.length - 1;
+      if (isLastStage) {
+        return {
+          title: 'Обучение пройдено!',
+          primary: { label: 'К уровню 1', action: () => this.goToLevel1() },
+          showMenu: true,
+        };
+      }
+      return {
+        title: 'Отлично!',
+        primary: { label: 'Дальше', action: () => this.nextTutorialStage() },
+        showMenu: true,
+      };
+    }
+    const hasNext = this.levelIndex + 1 < LEVELS.length;
+    if (hasNext) {
+      return {
+        title: `Уровень ${this.levelIndex + 1} пройден!`,
+        primary: { label: 'Следующий', action: () => this.goToNextLevel() },
+        showMenu: true,
+      };
+    }
+    return {
+      title: 'Все уровни пройдены!',
+      primary: { label: 'В меню', action: () => this.scene.start('MenuScene') },
+      showMenu: false,
+    };
+  }
+
+  /** Следующая ступень обучения (та же сцена, другой конфиг). */
+  private nextTutorialStage(): void {
+    this.registry.set('tutorialStage', (this.tutorialStage ?? 0) + 1);
+    this.scene.restart();
+  }
+
+  /** Обучение завершено — отмечаем прогресс и запускаем уровень 1. */
+  private goToLevel1(): void {
+    markTutorialCompleted();
+    this.registry.set('tutorialStage', undefined);
+    this.registry.set('level', 0);
+    setLastLevel(0);
+    this.scene.restart();
+  }
+
+  /** Переход на следующий уровень. */
+  private goToNextLevel(): void {
+    const next = this.levelIndex + 1;
+    this.registry.set('level', next);
+    setLastLevel(next);
+    this.scene.restart();
+  }
+
   // --- Вспомогательный визуал ---
 
   private createHint(): void {
     const { width, height } = this.scale;
+    const text =
+      this.tutorialStage === 0
+        ? 'Обучение: бросайте только красные мячи — соберите 3 одного цвета'
+        : this.tutorialStage !== null
+          ? 'Обучение: соберите 3 мяча одного цвета'
+          : 'Пробел или ЛКМ — сбросить мяч · Esc или P — пауза';
     this.add
-      .text(
-        width / 2,
-        height - 18,
-        'Пробел или ЛКМ — сбросить мяч · Esc или P — меню · T — допуск близости',
-        {
-          fontFamily: 'system-ui, sans-serif',
-          fontSize: '15px',
-          color: '#cbd5e1',
-        },
-      )
+      .text(width / 2, height - 18, text, {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '15px',
+        color: '#cbd5e1',
+      })
       .setOrigin(0.5, 0.5);
   }
 
-  /**
-   * Тестовый слайдер допуска близости MATCH3_CLOSE_TOLERANCE в правом верхнем
-   * углу (вне стакана, поэтому не конфликтует с мячом-прицелом).
-   * По умолчанию скрыт — игра не перегружена; открывается/закрывается по T.
-   * Значение читается сценой каждый кадр (updateCloseLinks), поэтому линии и
-   * матчинг реагируют на перетаскивание в реальном времени.
-   */
-  private createToleranceSlider(): void {
-    const { width: sceneWidth } = this.scale;
-    const panelWidth = 240;
-    const panelHeight = 66;
-    const margin = 12;
-    this.toleranceSlider = new ToleranceSlider(
-      this,
-      sceneWidth - margin - panelWidth,
-      margin,
-      {
-        width: panelWidth,
-        height: panelHeight,
-        min: MATCH3_CLOSE_TOLERANCE_MIN,
-        max: MATCH3_CLOSE_TOLERANCE_MAX,
-        value: MATCH3_CLOSE_TOLERANCE,
-        onChange: setMatch3CloseTolerance,
-      },
-    );
-    this.toleranceSlider.setVisible(false);
+}
 
-    // Ссылку на клавиатуру берём заранее: при shutdown сцены плагин уже недоступен.
-    const keyboard = this.input.keyboard;
-    keyboard?.on('keydown-T', this.onToggleToleranceSlider);
-    this.events.once('shutdown', () => {
-      keyboard?.off('keydown-T', this.onToggleToleranceSlider);
-      this.toleranceSlider?.destroy();
-      this.toleranceSlider = undefined;
-    });
+/** Затемняет цвет (доля сохранённой яркости) — тёмная окантовка линии близости. */
+function darkenColor(color: number, factor: number): number {
+  const r = Math.round(((color >> 16) & 0xff) * factor);
+  const g = Math.round(((color >> 8) & 0xff) * factor);
+  const b = Math.round((color & 0xff) * factor);
+  return (r << 16) | (g << 8) | b;
+}
+
+/** Точка в экранных координатах для построения полотна стены. */
+interface WallPoint {
+  x: number;
+  y: number;
+}
+
+/** Смещение точки на вектор нормали, умноженный на расстояние. */
+function shift(p: WallPoint, normal: WallPoint, dist: number): WallPoint {
+  return { x: p.x + normal.x * dist, y: p.y + normal.y * dist };
+}
+
+/** Пересечение двух прямых, заданных точкой и направлением. null, если параллельны. */
+function lineIntersection(
+  a: WallPoint,
+  da: WallPoint,
+  b: WallPoint,
+  db: WallPoint,
+): WallPoint | null {
+  const det = da.x * db.y - da.y * db.x;
+  if (Math.abs(det) < 1e-6) return null;
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  const u = (ex * db.y - db.x * ey) / det;
+  return { x: a.x + da.x * u, y: a.y + da.y * u };
+}
+
+/**
+ * Смещает ломаную наружу на dist, соединяя соседние звенья «митральным»
+ * стыком (пересечением смещённых линий). side = 1 — наружная сторона слева от
+ * направления обхода, side = -1 — справа.
+ */
+function offsetPolyline(points: WallPoint[], dist: number, side: 1 | -1): WallPoint[] {
+  const count = points.length;
+  const normals: WallPoint[] = [];
+  for (let i = 0; i < count - 1; i++) {
+    const dx = points[i + 1].x - points[i].x;
+    const dy = points[i + 1].y - points[i].y;
+    const len = Math.hypot(dx, dy) || 1;
+    normals.push({ x: (-dy / len) * side, y: (dx / len) * side });
   }
+  const result: WallPoint[] = [];
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      result.push(shift(points[0], normals[0], dist));
+    } else if (i === count - 1) {
+      result.push(shift(points[i], normals[count - 2], dist));
+    } else {
+      const a = shift(points[i], normals[i - 1], dist);
+      const b = shift(points[i], normals[i], dist);
+      const da = { x: points[i].x - points[i - 1].x, y: points[i].y - points[i - 1].y };
+      const db = { x: points[i + 1].x - points[i].x, y: points[i + 1].y - points[i].y };
+      result.push(lineIntersection(a, da, b, db) ?? b);
+    }
+  }
+  return result;
 }

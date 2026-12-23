@@ -26,9 +26,14 @@ const ROW_LABEL_COLOR = '#e2e8f0';
 const SOON_COLOR = '#94a3b8';
 const SOON_TEXT = 'скоро';
 
+// Раскладка строки: подпись слева, «скоро» справа, ползунок — между ними.
+const ROW_PADDING_X = 28; // отступ содержимого от края панели
+const LABEL_GAP = 24; // зазор между подписью и ползунком
+const SOON_GAP = 20; // зазор между ползунком и надписью «скоро»
+
 // Плейсхолдер-слайдер: линия + ручка, полупрозрачные (неинтерактивные).
-const SLIDER_WIDTH = 180;
 const SLIDER_KNOB_RADIUS = 8;
+const SLIDER_KNOB_POSITION = 0.6; // положение ручки вдоль линии (0..1)
 const SLIDER_COLOR = 0x475569;
 const SLIDER_KNOB_COLOR = 0x94a3b8;
 const SLIDER_ALPHA = 0.5;
@@ -80,28 +85,41 @@ export class SettingsOverlayScene extends Phaser.Scene {
 
   /** Строка «Громкость звука» с неактивным слайдером-заглушкой и пометкой «скоро». */
   private createSoundRow(cx: number, cy: number): void {
+    const innerLeft = cx - PANEL_WIDTH / 2 + ROW_PADDING_X;
+    const innerRight = cx + PANEL_WIDTH / 2 - ROW_PADDING_X;
+
     const label = this.add
-      .text(cx - 130, cy, 'Громкость звука', {
+      .text(innerLeft, cy, 'Громкость звука', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '18px',
         color: ROW_LABEL_COLOR,
       })
       .setOrigin(0, 0.5);
 
-    const sliderX = label.x + label.width + 24;
-    this.add
-      .rectangle(sliderX + SLIDER_WIDTH / 2, cy, SLIDER_WIDTH, 4, SLIDER_COLOR, SLIDER_ALPHA)
-      .setOrigin(0, 0.5);
-    this.add
-      .circle(sliderX + SLIDER_WIDTH * 0.6, cy, SLIDER_KNOB_RADIUS, SLIDER_KNOB_COLOR, SLIDER_ALPHA);
-
-    this.add
-      .text(cx + PANEL_WIDTH / 2 - 24, cy, SOON_TEXT, {
+    const soon = this.add
+      .text(innerRight, cy, SOON_TEXT, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '14px',
         color: SOON_COLOR,
       })
       .setOrigin(1, 0.5);
+
+    // Ползунок занимает свободное место между подписью и пометкой «скоро»,
+    // поэтому не выходит за панель и не наезжает на текст.
+    const sliderLeft = label.x + label.width + LABEL_GAP;
+    const sliderRight = soon.x - soon.width - SOON_GAP;
+    const sliderWidth = Math.max(sliderRight - sliderLeft, 0);
+
+    this.add
+      .rectangle(sliderLeft, cy, sliderWidth, 4, SLIDER_COLOR, SLIDER_ALPHA)
+      .setOrigin(0, 0.5);
+    this.add.circle(
+      sliderLeft + sliderWidth * SLIDER_KNOB_POSITION,
+      cy,
+      SLIDER_KNOB_RADIUS,
+      SLIDER_KNOB_COLOR,
+      SLIDER_ALPHA,
+    );
   }
 
   /** Версия и дата сборки внизу панели — чтобы по скриншоту было видно, какой билд у игрока. */

@@ -7,6 +7,7 @@
 import Phaser from 'phaser';
 import { MenuButton } from './ui/MenuButton';
 import { initBallSkinRegistry } from './ballSkins';
+import { loadProgress } from './storage';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 
 const TITLE_TEXT = 'Игра';
@@ -47,6 +48,11 @@ export class MenuScene extends Phaser.Scene {
 
   private createButtons(): void {
     this.addButton(FIRST_BUTTON_Y, 'Играть', () => {
+      // Пока обучение не пройдено — ведём в обучение, иначе — на текущий уровень.
+      const progress = loadProgress();
+      const tutorialDone = progress.tutorialDone;
+      this.registry.set('tutorialStage', tutorialDone ? undefined : 0);
+      this.registry.set('level', tutorialDone ? progress.last : undefined);
       this.scene.start('Match3Scene');
     });
     this.addButton(FIRST_BUTTON_Y + BUTTON_STEP, 'Уровни', () => {
