@@ -151,6 +151,10 @@ export const TOUCH_TAP_MAX_MOVE = 14;
 export const TOUCH_SWIPE_MIN_DISTANCE = 30;
 export const TOUCH_SWIPE_MAX_MS = 350;
 export const TOUCH_SWIPE_MIN_SPEED = 0.5;
+// Порог сдвига пальца по горизонтали, после которого мяч-прицел начинает
+// следовать за пальцем. Пока сдвиг меньше — жест считается тапом, прицел стоит
+// на месте, а бросок происходит на текущем положении мяча.
+export const TOUCH_DRAG_MIN_DISTANCE = 12;
 
 // Допуск «близости» мячей одного цвета, px: мячи считаются соединёнными,
 // если расстояние между центрами ≤ r1 + r2 + допуск. При COLOR_BALL_RADIUS = 26

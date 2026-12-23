@@ -56,6 +56,7 @@ import {
   MATCH3_RESPAWN_SPEED,
   MATCH3_TUNNEL_TOP_Y,
   MATTER_VELOCITY_SCALE,
+  TOUCH_DRAG_MIN_DISTANCE,
   TOUCH_SWIPE_MAX_MS,
   TOUCH_SWIPE_MIN_DISTANCE,
   TOUCH_SWIPE_MIN_SPEED,
@@ -180,6 +181,10 @@ export class Match3Scene extends Phaser.Scene {
   private gestureActive = false;
   /** Жест уже бросил мяч (свайп) — на отпускании повторно не бросаем. */
   private gestureFired = false;
+  /** Указатель, ведущий текущий жест (мышь или палец); null — жеста нет. */
+  private gesturePointer: Phaser.Input.Pointer | null = null;
+  /** Палец ушёл в сторону дальше порога — прицел следует за пальцем. */
+  private touchDragging = false;
 
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
   /**
@@ -194,11 +199,23 @@ export class Match3Scene extends Phaser.Scene {
     if (pointer.rightButtonDown()) return;
     // Тап по кнопке паузы не должен заодно сбрасывать мяч (см. createPauseButton).
     if (this.pauseButton?.contains(pointer.worldX, pointer.worldY)) return;
+    // Второй палец на экране, пока первый ведёт мяч, — бросок (мультитач).
+    if (this.gestureActive && pointer.wasTouch && pointer !== this.gesturePointer) {
+      if (!this.gestureFired) {
+        this.gestureFired = true;
+        this.dropAimBall();
+      }
+      return;
+    }
+    // Жест уже идёт другим указателем — новый не начинаем.
+    if (this.gestureActive) return;
     this.gestureStartX = pointer.x;
     this.gestureStartY = pointer.y;
     this.gestureStartTime = this.time.now;
     this.gestureActive = true;
     this.gestureFired = false;
+    this.gesturePointer = pointer;
+    this.touchDragging = false;
   };
 
   /**
@@ -208,7 +225,16 @@ export class Match3Scene extends Phaser.Scene {
    * скоростью не меньше TOUCH_SWIPE_MIN_SPEED. gestureFired не даёт бросить дважды.
    */
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
-    if (!this.gestureActive || this.gestureFired || !pointer.isDown) return;
+    if (!this.gestureActive || this.gestureFired) return;
+    // Мяч двигает только тот указатель, который начал жест.
+    if (this.gesturePointer && pointer !== this.gesturePointer) return;
+    if (!pointer.isDown) return;
+    // На телефоне прицел следует за пальцем лишь после заметного сдвига
+    // в сторону: лёгкий тап не должен дёргать мяч (см. updateAimPosition).
+    if (pointer.wasTouch && !this.touchDragging) {
+      const dx = pointer.x - this.gestureStartX;
+      if (Math.abs(dx) >= TOUCH_DRAG_MIN_DISTANCE) this.touchDragging = true;
+    }
     const dy = pointer.y - this.gestureStartY;
     if (dy < TOUCH_SWIPE_MIN_DISTANCE) return;
     const dt = this.time.now - this.gestureStartTime;
@@ -224,7 +250,11 @@ export class Match3Scene extends Phaser.Scene {
    */
   private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
     if (!this.gestureActive) return;
+    // Отпускание «чужого» указателя (например, второго пальца) жест не завершает.
+    if (this.gesturePointer && pointer !== this.gesturePointer) return;
     this.gestureActive = false;
+    this.gesturePointer = null;
+    this.touchDragging = false;
     if (this.gestureFired) return;
     const dt = this.time.now - this.gestureStartTime;
     const moved = Phaser.Math.Distance.Between(
@@ -233,6 +263,7 @@ export class Match3Scene extends Phaser.Scene {
       this.gestureStartX,
       this.gestureStartY,
     );
+    // Короткий тап/клик без сдвига бросает мяч на текущем месте прицела.
     if (dt <= TOUCH_TAP_MAX_MS && moved <= TOUCH_TAP_MAX_MOVE) {
       this.dropAimBall();
     }
@@ -668,9 +699,16 @@ export class Match3Scene extends Phaser.Scene {
     const view = visibleWorldBounds(this);
     const minX = view.x + this.aimRadius;
     const maxX = view.x + view.width - this.aimRadius;
-    const pointer = this.input.activePointer;
-    const worldX = view.x + pointer.x / this.cameras.main.zoomX;
-    this.aimX = Phaser.Math.Clamp(worldX, minX, maxX);
+    // Мышь (ПК) ведёт прицел всегда. На телефоне палец ведёт прицел лишь после
+    // порога сдвига (см. onPointerMove), иначе лёгкий тап дёргал бы мяч.
+    const pointer =
+      this.gesturePointer && this.gesturePointer.isDown
+        ? this.gesturePointer
+        : this.input.activePointer;
+    if (!pointer.wasTouch || this.touchDragging) {
+      const worldX = view.x + pointer.x / this.cameras.main.zoomX;
+      this.aimX = Phaser.Math.Clamp(worldX, minX, maxX);
+    }
 
     if (this.aimDescending) {
       this.aimDescentElapsed += delta;

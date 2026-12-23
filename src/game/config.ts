@@ -11,6 +11,10 @@ export function createGame(parent: string): Phaser.Game {
   const config: Phaser.Types.Core.GameConfig = {
     type: Phaser.AUTO,
     parent,
+    // Телефону нужны два одновременных касания: одним ведём мяч, вторым бросаем.
+    input: {
+      activePointers: 2,
+    },
     width: GAME_WIDTH,
     height: GAME_HEIGHT,
     backgroundColor: '#0f172a',
