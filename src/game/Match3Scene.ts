@@ -189,9 +189,9 @@ export class Match3Scene extends Phaser.Scene {
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
   /**
    * Начало касания: запоминаем точку и время, но мяч пока не бросаем. Бросок
-   * происходит на отпускании (короткий тап, см. onPointerUp) или при быстром
-   * свайпе вниз (см. onPointerMove). Так на телефоне свайп не «съедается»
-   * мгновенным броском в момент касания экрана.
+   * происходит на отпускании (короткий тап, см. onPointerUp) или касанием вторым
+   * пальцем (см. ниже). Так первый палец можно непрерывно вести влево-вправо,
+   * не отпуская, и бросать вторым пальцем.
    */
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
     if (this.won) return;
@@ -200,11 +200,11 @@ export class Match3Scene extends Phaser.Scene {
     // Тап по кнопке паузы не должен заодно сбрасывать мяч (см. createPauseButton).
     if (this.pauseButton?.contains(pointer.worldX, pointer.worldY)) return;
     // Второй палец на экране, пока первый ведёт мяч, — бросок (мультитач).
+    // Работает многократно: пока первый палец на экране, каждое касание вторым
+    // пальцем бросает текущий мяч-прицел.
     if (this.gestureActive && pointer.wasTouch && pointer !== this.gesturePointer) {
-      if (!this.gestureFired) {
-        this.gestureFired = true;
-        this.dropAimBall();
-      }
+      this.gestureFired = true;
+      this.dropAimBall();
       return;
     }
     // Жест уже идёт другим указателем — новый не начинаем.
@@ -219,22 +219,27 @@ export class Match3Scene extends Phaser.Scene {
   };
 
   /**
-   * Движение пальца по экрану. Быстрый короткий свайп вниз бросает мяч ещё до
-   * отпускания — «пока палец на экране». Свайп считаем быстрым, если за короткое
-   * время (TOUCH_SWIPE_MAX_MS) палец ушёл вниз на TOUCH_SWIPE_MIN_DISTANCE и со
-   * скоростью не меньше TOUCH_SWIPE_MIN_SPEED. gestureFired не даёт бросить дважды.
+   * Движение указателя по экрану. На телефоне прицел следует за пальцем лишь
+   * после заметного сдвига в сторону (порог TOUCH_DRAG_MIN_DISTANCE): лёгкий тап
+   * не должен дёргать мяч (см. updateAimPosition). Свайпов на телефоне нет —
+   * бросок делается тапом или вторым пальцем. На ПК (мышь) поведение прежнее:
+   * быстрый свайп вниз бросает мяч ещё до отпускания кнопки.
    */
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
-    if (!this.gestureActive || this.gestureFired) return;
+    if (!this.gestureActive) return;
     // Мяч двигает только тот указатель, который начал жест.
     if (this.gesturePointer && pointer !== this.gesturePointer) return;
     if (!pointer.isDown) return;
-    // На телефоне прицел следует за пальцем лишь после заметного сдвига
-    // в сторону: лёгкий тап не должен дёргать мяч (см. updateAimPosition).
-    if (pointer.wasTouch && !this.touchDragging) {
-      const dx = pointer.x - this.gestureStartX;
-      if (Math.abs(dx) >= TOUCH_DRAG_MIN_DISTANCE) this.touchDragging = true;
+    // Телефон: ведение пальцем после порога сдвига. Свайп вниз убран.
+    if (pointer.wasTouch) {
+      if (!this.touchDragging) {
+        const dx = pointer.x - this.gestureStartX;
+        if (Math.abs(dx) >= TOUCH_DRAG_MIN_DISTANCE) this.touchDragging = true;
+      }
+      return;
     }
+    // ПК (мышь): быстрый свайп вниз бросает мяч (как раньше).
+    if (this.gestureFired) return;
     const dy = pointer.y - this.gestureStartY;
     if (dy < TOUCH_SWIPE_MIN_DISTANCE) return;
     const dt = this.time.now - this.gestureStartTime;
@@ -245,8 +250,9 @@ export class Match3Scene extends Phaser.Scene {
   };
 
   /**
-   * Отпускание пальца: короткий тап без свайпа бросает мяч. Если свайп уже
-   * бросил мяч (gestureFired), повторно не бросаем.
+   * Отпускание пальца: короткий тап без сдвига бросает мяч на текущем месте.
+   * Если мяч уже брошен в этом жесте (вторым пальцем, gestureFired), повторно
+   * не бросаем.
    */
   private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
     if (!this.gestureActive) return;
