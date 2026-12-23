@@ -139,6 +139,19 @@ export const MATCH3_AIM_SPAWN_Y = -30;
 // Длительность спуска мяча-прицела к линии прицела, мс.
 export const MATCH3_AIM_DESCENT_MS = 450;
 
+// --- Управление на телефоне: тап и свайп вниз ---
+// Короткий тап по экрану бросает мяч. Тапом считается нажатие не дольше
+// TOUCH_TAP_MAX_MS и со смещением пальца не больше TOUCH_TAP_MAX_MOVE (px).
+export const TOUCH_TAP_MAX_MS = 250;
+export const TOUCH_TAP_MAX_MOVE = 14;
+// Быстрый короткий свайп вниз тоже бросает мяч — срабатывает ещё пока палец
+// на экране. Свайпом считаем движение вниз не меньше TOUCH_SWIPE_MIN_DISTANCE
+// (px) за время не дольше TOUCH_SWIPE_MAX_MS (мс) со скоростью не меньше
+// TOUCH_SWIPE_MIN_SPEED (px/мс, т.е. 0.5 px/мс = 500 px/s).
+export const TOUCH_SWIPE_MIN_DISTANCE = 30;
+export const TOUCH_SWIPE_MAX_MS = 350;
+export const TOUCH_SWIPE_MIN_SPEED = 0.5;
+
 // Допуск «близости» мячей одного цвета, px: мячи считаются соединёнными,
 // если расстояние между центрами ≤ r1 + r2 + допуск. При COLOR_BALL_RADIUS = 26
 // диаметр 52; допуск 8 px ≈ 15% радиуса — прощает мелкие зазоры между

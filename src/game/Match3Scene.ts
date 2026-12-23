@@ -56,6 +56,11 @@ import {
   MATCH3_RESPAWN_SPEED,
   MATCH3_TUNNEL_TOP_Y,
   MATTER_VELOCITY_SCALE,
+  TOUCH_SWIPE_MAX_MS,
+  TOUCH_SWIPE_MIN_DISTANCE,
+  TOUCH_SWIPE_MIN_SPEED,
+  TOUCH_TAP_MAX_MOVE,
+  TOUCH_TAP_MAX_MS,
   WALL_COLOR,
   WALL_EDGE_COLOR,
   WALL_FRICTION,
@@ -165,12 +170,72 @@ export class Match3Scene extends Phaser.Scene {
   /** Экранная кнопка паузы (для тач-устройств, где нет клавиш Esc/P). */
   private pauseButton?: MenuButton;
 
+  // Состояние распознавания тапа/свайпа (управление на телефоне).
+  /** Точка старта текущего касания в экранных координатах, px. */
+  private gestureStartX = 0;
+  private gestureStartY = 0;
+  /** Время старта текущего касания (scene.time.now, мс). */
+  private gestureStartTime = 0;
+  /** Идёт ли сейчас отслеживаемое касание. */
+  private gestureActive = false;
+  /** Жест уже бросил мяч (свайп) — на отпускании повторно не бросаем. */
+  private gestureFired = false;
+
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
+  /**
+   * Начало касания: запоминаем точку и время, но мяч пока не бросаем. Бросок
+   * происходит на отпускании (короткий тап, см. onPointerUp) или при быстром
+   * свайпе вниз (см. onPointerMove). Так на телефоне свайп не «съедается»
+   * мгновенным броском в момент касания экрана.
+   */
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
-    if (!pointer.leftButtonDown()) return;
+    if (this.won) return;
+    // Правый клик мышью не бросает мяч (левая кнопка и тач — бросают).
+    if (pointer.rightButtonDown()) return;
     // Тап по кнопке паузы не должен заодно сбрасывать мяч (см. createPauseButton).
     if (this.pauseButton?.contains(pointer.worldX, pointer.worldY)) return;
+    this.gestureStartX = pointer.x;
+    this.gestureStartY = pointer.y;
+    this.gestureStartTime = this.time.now;
+    this.gestureActive = true;
+    this.gestureFired = false;
+  };
+
+  /**
+   * Движение пальца по экрану. Быстрый короткий свайп вниз бросает мяч ещё до
+   * отпускания — «пока палец на экране». Свайп считаем быстрым, если за короткое
+   * время (TOUCH_SWIPE_MAX_MS) палец ушёл вниз на TOUCH_SWIPE_MIN_DISTANCE и со
+   * скоростью не меньше TOUCH_SWIPE_MIN_SPEED. gestureFired не даёт бросить дважды.
+   */
+  private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
+    if (!this.gestureActive || this.gestureFired || !pointer.isDown) return;
+    const dy = pointer.y - this.gestureStartY;
+    if (dy < TOUCH_SWIPE_MIN_DISTANCE) return;
+    const dt = this.time.now - this.gestureStartTime;
+    if (dt > TOUCH_SWIPE_MAX_MS) return;
+    if (dy / Math.max(dt, 1) < TOUCH_SWIPE_MIN_SPEED) return;
+    this.gestureFired = true;
     this.dropAimBall();
+  };
+
+  /**
+   * Отпускание пальца: короткий тап без свайпа бросает мяч. Если свайп уже
+   * бросил мяч (gestureFired), повторно не бросаем.
+   */
+  private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (!this.gestureActive) return;
+    this.gestureActive = false;
+    if (this.gestureFired) return;
+    const dt = this.time.now - this.gestureStartTime;
+    const moved = Phaser.Math.Distance.Between(
+      pointer.x,
+      pointer.y,
+      this.gestureStartX,
+      this.gestureStartY,
+    );
+    if (dt <= TOUCH_TAP_MAX_MS && moved <= TOUCH_TAP_MAX_MOVE) {
+      this.dropAimBall();
+    }
   };
   /** Пробел — сбросить мяч-прицел в стакан. */
   private readonly onDropKey = (): void => this.dropAimBall();
@@ -680,15 +745,19 @@ export class Match3Scene extends Phaser.Scene {
     return this.colorThrowIndex % this.activeColorCount;
   }
 
-  /** Пробел и ЛКМ — сброс мяча; обработчики снимаются при shutdown сцены. */
+  /** Тап, свайп вниз и пробел — сброс мяча; обработчики снимаются при shutdown. */
   private setupInput(): void {
     this.input.on('pointerdown', this.onPointerDown);
+    this.input.on('pointermove', this.onPointerMove);
+    this.input.on('pointerup', this.onPointerUp);
     const keyboard = this.input.keyboard;
     keyboard?.on('keydown-SPACE', this.onDropKey);
     keyboard?.on('keydown-ESC', this.onPause);
     keyboard?.on('keydown-P', this.onPause);
     this.events.once('shutdown', () => {
       this.input.off('pointerdown', this.onPointerDown);
+      this.input.off('pointermove', this.onPointerMove);
+      this.input.off('pointerup', this.onPointerUp);
       keyboard?.off('keydown-SPACE', this.onDropKey);
       keyboard?.off('keydown-ESC', this.onPause);
       keyboard?.off('keydown-P', this.onPause);
@@ -1077,7 +1146,7 @@ export class Match3Scene extends Phaser.Scene {
         ? 'Обучение: бросайте только красные мячи — соберите 3 одного цвета'
         : this.tutorialStage !== null
           ? 'Обучение: соберите 3 мяча одного цвета'
-          : 'Пробел или ЛКМ — сбросить мяч · Esc, P или «Пауза» — пауза';
+          : 'Пробел, тап или свайп вниз — сбросить мяч · Esc, P или «Пауза» — пауза';
     this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 18, text, {
         fontFamily: 'system-ui, sans-serif',
