@@ -185,6 +185,8 @@ export class Match3Scene extends Phaser.Scene {
   private gesturePointer: Phaser.Input.Pointer | null = null;
   /** Палец ушёл в сторону дальше порога — прицел следует за пальцем. */
   private touchDragging = false;
+  /** Смещение мяча относительно пальца (мир, px) — для относительного ведения. */
+  private touchDragOffsetX = 0;
 
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
   /**
@@ -234,7 +236,14 @@ export class Match3Scene extends Phaser.Scene {
     if (pointer.wasTouch) {
       if (!this.touchDragging) {
         const dx = pointer.x - this.gestureStartX;
-        if (Math.abs(dx) >= TOUCH_DRAG_MIN_DISTANCE) this.touchDragging = true;
+        if (Math.abs(dx) >= TOUCH_DRAG_MIN_DISTANCE) {
+          // Запоминаем смещение мяча относительно пальца, чтобы мяч повторял
+          // движение пальца, а не вставал ровно под ним (см. updateAimPosition).
+          const view = visibleWorldBounds(this);
+          const pointerWorldX = view.x + pointer.x / this.cameras.main.zoomX;
+          this.touchDragOffsetX = this.aimX - pointerWorldX;
+          this.touchDragging = true;
+        }
       }
       return;
     }
@@ -713,7 +722,10 @@ export class Match3Scene extends Phaser.Scene {
         : this.input.activePointer;
     if (!pointer.wasTouch || this.touchDragging) {
       const worldX = view.x + pointer.x / this.cameras.main.zoomX;
-      this.aimX = Phaser.Math.Clamp(worldX, minX, maxX);
+      // Мышь ведёт прицел абсолютно (под курсором). На телефоне мяч повторяет
+      // движение пальца относительно, сохраняя начальное смещение мяча и пальца.
+      const targetX = pointer.wasTouch ? worldX + this.touchDragOffsetX : worldX;
+      this.aimX = Phaser.Math.Clamp(targetX, minX, maxX);
     }
 
     if (this.aimDescending) {
