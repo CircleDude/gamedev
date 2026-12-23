@@ -11,6 +11,13 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 
+/**
+ * Предел плотности пикселей холста. Выше 2× не рендерим: на слабых телефонах
+ * (DPR 3) квадратичный рост числа пикселей бьёт по FPS, а выигрыш в резкости
+ * уже почти незаметен.
+ */
+const MAX_PIXEL_RATIO = 2;
+
 /** Видимая область мира в мировых координатах. */
 export interface VisibleBounds {
   x: number;
@@ -57,4 +64,37 @@ export function visibleWorldBounds(scene: Phaser.Scene): VisibleBounds {
   const x = cam.scrollX + (cam.width - width) / 2;
   const y = cam.scrollY + (cam.height - height) / 2;
   return { x, y, width, height };
+}
+
+/**
+ * Рендерит холст в физическом разрешении экрана: размер буфера канваса =
+ * размер окна × `devicePixelRatio`, а CSS-размер остаётся размером окна.
+ *
+ * Без этого холст рисуется в CSS-пикселях, и браузер растягивает картинку под
+ * физические пиксели экрана — на телефоне (DPR 2–3) текст и графика выглядят
+ * размытыми, «низкого разрешения». Работает в паре с `Phaser.Scale.NONE`:
+ * размером канваса управляем сами (см. config.ts).
+ *
+ * Вызывается один раз после старта игры; при изменении окна пересчитывается.
+ */
+export function setupHiDpiCanvas(game: Phaser.Game, parent: HTMLElement): void {
+  const apply = (): void => {
+    if (!game.canvas) {
+      return;
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const cssWidth = parent.clientWidth;
+    const cssHeight = parent.clientHeight;
+    if (cssWidth === 0 || cssHeight === 0) {
+      return;
+    }
+    // Буфер канваса — в физических пикселях; game.scale.width/height растут
+    // пропорционально, поэтому камера мира (viewport.ts) тоже рендерит резче.
+    game.scale.resize(Math.round(cssWidth * dpr), Math.round(cssHeight * dpr));
+    game.canvas.style.width = cssWidth + 'px';
+    game.canvas.style.height = cssHeight + 'px';
+  };
+  apply();
+  window.addEventListener('resize', apply);
+  window.addEventListener('orientationchange', apply);
 }

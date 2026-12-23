@@ -6,6 +6,7 @@ import { SkinOverlayScene } from './SkinOverlayScene';
 import { SettingsOverlayScene } from './SettingsOverlayScene';
 import { PauseOverlayScene } from './PauseOverlayScene';
 import { GAME_WIDTH, GAME_HEIGHT, GRAVITY_Y } from './constants';
+import { setupHiDpiCanvas } from './viewport';
 
 export function createGame(parent: string): Phaser.Game {
   const config: Phaser.Types.Core.GameConfig = {
@@ -37,12 +38,28 @@ export function createGame(parent: string): Phaser.Game {
       },
     },
     scale: {
-      // Холст занимает всё окно браузера — зона управления становится «всё окно».
+      // Размером холста управляем сами (setupHiDpiCanvas): буфер канваса —
+      // в физических пикселях экрана (devicePixelRatio), CSS-размер — во всё окно.
       // Мир 960×640 камеры сцен масштабирует и центрирует (см. viewport.ts).
-      mode: Phaser.Scale.RESIZE,
+      mode: Phaser.Scale.NONE,
       autoCenter: Phaser.Scale.NO_CENTER,
     },
   };
 
-  return new Phaser.Game(config);
+  const game = new Phaser.Game(config);
+
+  // Холст в физическом разрешении экрана. Если игра уже загрузилась (boot
+  // в конструкторе синхронный) — включаем сразу, иначе ждём событие READY.
+  const parentElement = document.getElementById(parent);
+  if (parentElement) {
+    if (game.isBooted) {
+      setupHiDpiCanvas(game, parentElement);
+    } else {
+      game.events.once(Phaser.Core.Events.READY, () =>
+        setupHiDpiCanvas(game, parentElement),
+      );
+    }
+  }
+
+  return game;
 }
