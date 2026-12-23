@@ -9,7 +9,7 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { GAME_VERSION, BUILD_DATE, formatBuildDate } from './version';
-import { fitWorldCamera, visibleWorldBounds } from './viewport';
+import { fitUiCamera, visibleWorldBounds } from './viewport';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -18,6 +18,8 @@ const PANEL_WIDTH = 520;
 const PANEL_HEIGHT = 280;
 const PANEL_BG_COLOR = 0x1e293b; // slate-800, как у MenuButton
 const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
+// Отступ панели от краёв экрана: в портрете панель сужается, чтобы влезла целиком.
+const PANEL_SIDE_MARGIN = 24;
 
 const TITLE_TEXT = 'Настройки';
 const TITLE_OFFSET_Y = -80;
@@ -55,10 +57,12 @@ export class SettingsOverlayScene extends Phaser.Scene {
   }
 
   create(): void {
-    fitWorldCamera(this);
+    // Портрет: камера приближена — панель сужаем, чтобы влезла по ширине экрана.
+    fitUiCamera(this);
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);
+    const panelWidth = Math.min(PANEL_WIDTH, view.width - PANEL_SIDE_MARGIN * 2);
 
     this.add
       .rectangle(cx, cy, view.width, view.height, BACKDROP_COLOR, BACKDROP_ALPHA)
@@ -66,7 +70,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
       .on('pointerup', () => this.closeOverlay());
 
     this.add
-      .rectangle(cx, cy, PANEL_WIDTH, PANEL_HEIGHT, PANEL_BG_COLOR)
+      .rectangle(cx, cy, panelWidth, PANEL_HEIGHT, PANEL_BG_COLOR)
       .setStrokeStyle(2, PANEL_STROKE_COLOR)
       .setInteractive();
 
@@ -79,17 +83,17 @@ export class SettingsOverlayScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
 
-    this.createSoundRow(cx, cy + ROW_OFFSET_Y);
-    this.createCloseButton(cx, cy);
+    this.createSoundRow(cx, cy + ROW_OFFSET_Y, panelWidth);
+    this.createCloseButton(cx, cy, panelWidth);
     this.createVersionLabel(cx, cy);
 
     this.input.keyboard?.on('keydown-ESC', () => this.closeOverlay());
   }
 
   /** Строка «Громкость звука» с неактивным слайдером-заглушкой и пометкой «скоро». */
-  private createSoundRow(cx: number, cy: number): void {
-    const innerLeft = cx - PANEL_WIDTH / 2 + ROW_PADDING_X;
-    const innerRight = cx + PANEL_WIDTH / 2 - ROW_PADDING_X;
+  private createSoundRow(cx: number, cy: number, panelWidth: number): void {
+    const innerLeft = cx - panelWidth / 2 + ROW_PADDING_X;
+    const innerRight = cx + panelWidth / 2 - ROW_PADDING_X;
 
     const label = this.add
       .text(innerLeft, cy, 'Громкость звука', {
@@ -137,9 +141,9 @@ export class SettingsOverlayScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5);
   }
 
-  private createCloseButton(cx: number, cy: number): void {
+  private createCloseButton(cx: number, cy: number, panelWidth: number): void {
     this.add
-      .text(cx + PANEL_WIDTH / 2 - CLOSE_OFFSET_X, cy - PANEL_HEIGHT / 2 + CLOSE_OFFSET_Y, CLOSE_TEXT, {
+      .text(cx + panelWidth / 2 - CLOSE_OFFSET_X, cy - PANEL_HEIGHT / 2 + CLOSE_OFFSET_Y, CLOSE_TEXT, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '24px',
         color: '#94a3b8',

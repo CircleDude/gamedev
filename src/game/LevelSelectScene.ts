@@ -23,14 +23,23 @@ import {
   LEVEL_BALL_TUTORIAL_MARK,
 } from './constants';
 import { LEVEL_NODES, type LevelNode } from './levels';
-import { drawBallLink, snakePositions, type SnakePoint } from './levelSnake';
+import { drawBallLink, snakeGridPositions, snakePositions, type SnakePoint } from './levelSnake';
 import { loadProgress, setLastLevel } from './storage';
-import { fitWorldCamera } from './viewport';
+import { fitUiCamera, isPortrait } from './viewport';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
 const BACK_BUTTON_Y = 560;
 const BACK_BUTTON_WIDTH = 220;
+
+// Портрет: горизонтальная синус-кривая на узком экране даёт наложения шаров
+// (шаг вдоль кривой меньше диаметра), поэтому раскладываем их «лесенкой» по двум
+// колонкам — шары крупные и врозь. Заголовок и «Назад» разносим к краям экрана.
+const PORTRAIT_TITLE_Y = 60;
+const PORTRAIT_BACK_BUTTON_Y = 580;
+const PORTRAIT_SNAKE_TOP_Y = 130;
+const PORTRAIT_SNAKE_BOTTOM_Y = 520;
+const PORTRAIT_SNAKE_COLUMN_OFFSET = 120;
 
 /** Ключ текстуры закрытого (тёмного) шара — общий для всех закрытых уровней. */
 const LOCKED_TEXTURE_KEY = 'level-ball-locked';
@@ -49,15 +58,25 @@ export class LevelSelectScene extends Phaser.Scene {
   }
 
   create(): void {
-    // Мир центрируется в окне браузера (холст занимает всё окно).
-    fitWorldCamera(this);
+    // Мир центрируется в окне браузера. В портрете камера приближается, чтобы
+    // шары уровней и кнопка «Назад» были крупными и удобными для пальца.
+    fitUiCamera(this);
+    const portrait = isPortrait(this);
 
     const progress = loadProgress();
     const states = this.buildStates(progress.unlocked, progress.completed, progress.tutorialDone);
-    const positions = snakePositions(LEVEL_NODES.length);
+    const positions = portrait
+      ? snakeGridPositions(
+          LEVEL_NODES.length,
+          GAME_WIDTH / 2,
+          PORTRAIT_SNAKE_TOP_Y,
+          PORTRAIT_SNAKE_BOTTOM_Y,
+          PORTRAIT_SNAKE_COLUMN_OFFSET,
+        )
+      : snakePositions(LEVEL_NODES.length);
 
     this.add
-      .text(GAME_WIDTH / 2, TITLE_Y, TITLE_TEXT, {
+      .text(GAME_WIDTH / 2, portrait ? PORTRAIT_TITLE_Y : TITLE_Y, TITLE_TEXT, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '34px',
         fontStyle: 'bold',
@@ -71,7 +90,7 @@ export class LevelSelectScene extends Phaser.Scene {
     }
     this.highlightCurrent(states, positions);
 
-    new MenuButton(this, GAME_WIDTH / 2, BACK_BUTTON_Y, {
+    new MenuButton(this, GAME_WIDTH / 2, portrait ? PORTRAIT_BACK_BUTTON_Y : BACK_BUTTON_Y, {
       label: 'Назад',
       width: BACK_BUTTON_WIDTH,
       height: 56,

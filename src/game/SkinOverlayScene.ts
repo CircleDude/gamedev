@@ -10,7 +10,7 @@ import Phaser from 'phaser';
 import { BALL_SKINS, ensureBallTexture } from './ballSkins';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { saveSkinId } from './storage';
-import { fitWorldCamera, visibleWorldBounds } from './viewport';
+import { fitUiCamera, visibleWorldBounds } from './viewport';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -19,6 +19,8 @@ const PANEL_WIDTH = 640;
 const PANEL_HEIGHT = 320;
 const PANEL_BG_COLOR = 0x1e293b; // slate-800, как у MenuButton
 const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
+// Отступ панели от краёв экрана: в портрете панель сужается, чтобы влезла целиком.
+const PANEL_SIDE_MARGIN = 24;
 
 const TITLE_TEXT = 'Скины';
 const TITLE_OFFSET_Y = -100;
@@ -28,6 +30,9 @@ const PREVIEW_FRAME = 76;
 const PREVIEW_SCALE = 1.5;
 const PREVIEW_Y_OFFSET = -10;
 const NAME_OFFSET_Y = 58;
+const NAME_FONT_SIZE = 14; // px — размер подписи скина в ландшафте
+// Отступ крайних превью от края панели (при сжатии шага в портрете).
+const PREVIEW_SIDE_MARGIN = 16;
 
 const FRAME_STROKE_COLOR = 0x475569;
 const SELECTION_STROKE_COLOR = 0x38bdf8;
@@ -46,10 +51,12 @@ export class SkinOverlayScene extends Phaser.Scene {
   }
 
   create(): void {
-    fitWorldCamera(this);
+    // Портрет: камера приближена — панель сужаем, чтобы влезла по ширине экрана.
+    fitUiCamera(this);
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);
+    const panelWidth = Math.min(PANEL_WIDTH, view.width - PANEL_SIDE_MARGIN * 2);
 
     // Подложка на всё окно: клик вне панели закрывает оверлей.
     this.add
@@ -59,7 +66,7 @@ export class SkinOverlayScene extends Phaser.Scene {
 
     // Панель перехватывает клики — клик внутри панели оверлей не закрывает.
     this.add
-      .rectangle(cx, cy, PANEL_WIDTH, PANEL_HEIGHT, PANEL_BG_COLOR)
+      .rectangle(cx, cy, panelWidth, PANEL_HEIGHT, PANEL_BG_COLOR)
       .setStrokeStyle(2, PANEL_STROKE_COLOR)
       .setInteractive();
 
@@ -72,19 +79,26 @@ export class SkinOverlayScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
 
-    this.createSkinPreviews(cx, cy);
-    this.createCloseButton(cx, cy);
+    this.createSkinPreviews(cx, cy, panelWidth);
+    this.createCloseButton(cx, cy, panelWidth);
 
     this.input.keyboard?.on('keydown-ESC', () => this.closeOverlay());
   }
 
-  private createSkinPreviews(cx: number, cy: number): void {
-    const startX = cx - ((BALL_SKINS.length - 1) / 2) * PREVIEW_SPACING;
+  private createSkinPreviews(cx: number, cy: number, panelWidth: number): void {
+    const count = BALL_SKINS.length;
+    // В портрете панель уже — сжимаем шаг превью, чтобы крайние рамки влезли.
+    const maxSpacing =
+      (panelWidth - PREVIEW_SIDE_MARGIN * 2 - PREVIEW_FRAME) / Math.max(count - 1, 1);
+    const spacing = Math.min(PREVIEW_SPACING, maxSpacing);
+    // В портрете шаг превью сжат — уменьшаем подписи, иначе они наезжают друг на друга.
+    const nameFontSize = Math.min(NAME_FONT_SIZE, Math.round(spacing * 0.13));
+    const startX = cx - ((count - 1) / 2) * spacing;
     const selectedId = (this.registry.get('ballSkin') as string) ?? BALL_SKINS[0].id;
     let selectedIndex = 0;
 
     BALL_SKINS.forEach((skin, i) => {
-      const x = startX + i * PREVIEW_SPACING;
+      const x = startX + i * spacing;
       const y = cy + PREVIEW_Y_OFFSET;
       this.previewXs.push(x);
       if (skin.id === selectedId) selectedIndex = i;
@@ -103,7 +117,7 @@ export class SkinOverlayScene extends Phaser.Scene {
       this.add
         .text(x, y + NAME_OFFSET_Y, skin.name, {
           fontFamily: 'system-ui, sans-serif',
-          fontSize: '14px',
+          fontSize: `${nameFontSize}px`,
           color: '#e2e8f0',
         })
         .setOrigin(0.5, 0.5);
@@ -128,9 +142,9 @@ export class SkinOverlayScene extends Phaser.Scene {
     if (index >= 0) this.placeSelectionFrame(index);
   }
 
-  private createCloseButton(cx: number, cy: number): void {
+  private createCloseButton(cx: number, cy: number, panelWidth: number): void {
     this.add
-      .text(cx + PANEL_WIDTH / 2 - CLOSE_OFFSET_X, cy - PANEL_HEIGHT / 2 + CLOSE_OFFSET_Y, CLOSE_TEXT, {
+      .text(cx + panelWidth / 2 - CLOSE_OFFSET_X, cy - PANEL_HEIGHT / 2 + CLOSE_OFFSET_Y, CLOSE_TEXT, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '24px',
         color: '#94a3b8',

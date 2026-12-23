@@ -9,7 +9,7 @@ import { MenuButton } from './ui/MenuButton';
 import { initBallSkinRegistry } from './ballSkins';
 import { loadProgress } from './storage';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
-import { fitWorldCamera } from './viewport';
+import { fitUiCamera } from './viewport';
 
 const TITLE_TEXT = 'Игра';
 const TITLE_Y = 85;
@@ -29,8 +29,9 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
-    // Мир центрируется в окне браузера (холст занимает всё окно).
-    fitWorldCamera(this);
+    // Мир центрируется в окне браузера. В портрете камера приближается, чтобы
+    // кнопки меню были крупными и удобными для пальца.
+    fitUiCamera(this);
 
     // Скин из storage кладётся в registry (см. initBallSkinRegistry).
     initBallSkinRegistry(this.registry);

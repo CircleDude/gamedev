@@ -8,7 +8,7 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { MenuButton } from './ui/MenuButton';
-import { fitWorldCamera, visibleWorldBounds } from './viewport';
+import { fitUiCamera, visibleWorldBounds } from './viewport';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -35,7 +35,8 @@ export class PauseOverlayScene extends Phaser.Scene {
   }
 
   create(): void {
-    fitWorldCamera(this);
+    // Портрет: камера приближена, панель и кнопки остаются центрированными.
+    fitUiCamera(this);
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);

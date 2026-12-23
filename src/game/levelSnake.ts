@@ -57,6 +57,33 @@ export function drawBallLink(
   graphics.lineBetween(x1, y1, x2, y2);
 }
 
+/**
+ * Портретная раскладка змейки: «лесенка» из двух колонок. Шары идут вниз,
+ * чередуя колонки (левая-правая), — на узком экране крупные шары остаются
+ * врозь, тогда как горизонтальная синус-кривая при той же ширине дала бы
+ * наложения (шаг вдоль кривой меньше диаметра шара).
+ */
+export function snakeGridPositions(
+  count: number,
+  centerX: number,
+  topY: number,
+  bottomY: number,
+  columnOffset: number,
+): SnakePoint[] {
+  const rows = Math.ceil(count / 2);
+  const rowStep = rows <= 1 ? 0 : (bottomY - topY) / (rows - 1);
+  const points: SnakePoint[] = [];
+  for (let i = 0; i < count; i++) {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    points.push({
+      x: centerX + (col === 0 ? -columnOffset : columnOffset),
+      y: topY + row * rowStep,
+    });
+  }
+  return points;
+}
+
 /** Затемняет цвет (доля сохранённой яркости) — тёмная окантовка линии. */
 function darkenColor(color: number, factor: number): number {
   const r = Math.round(((color >> 16) & 0xff) * factor);

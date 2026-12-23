@@ -9,7 +9,7 @@
  */
 
 import Phaser from 'phaser';
-import { GAME_WIDTH, GAME_HEIGHT } from './constants';
+import { GAME_WIDTH, GAME_HEIGHT, UI_PORTRAIT_VIEW_WIDTH } from './constants';
 
 /**
  * Предел плотности пикселей холста. Выше 2× не рендерим: на слабых телефонах
@@ -57,6 +57,38 @@ export function fitWorldCamera(scene: Phaser.Scene, portraitViewWidth?: number):
   scene.scale.on(Phaser.Scale.Events.RESIZE, apply);
   scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
     scene.scale.off(Phaser.Scale.Events.RESIZE, apply);
+  });
+}
+
+/**
+ * Портретная ориентация окна (выше, чем шире). Считается по размеру холста в
+ * физических пикселях; соотношение сторон при Hi-DPI не меняется.
+ */
+export function isPortrait(scene: Phaser.Scene): boolean {
+  return scene.scale.height > scene.scale.width;
+}
+
+/**
+ * Подгоняет камеру UI-сцены (меню, выбор уровней, оверлеи) под окно: в портрете
+ * приближает по ширине до UI_PORTRAIT_VIEW_WIDTH, чтобы кнопки и панели были
+ * крупными и удобными для пальца, в ландшафте — обычный FIT. При смене
+ * ориентации перезапускает сцену, чтобы раскладка пересобралась под новое
+ * соотношение сторон.
+ */
+export function fitUiCamera(scene: Phaser.Scene): void {
+  fitWorldCamera(scene, UI_PORTRAIT_VIEW_WIDTH);
+  const portraitAtCreate = isPortrait(scene);
+  let restartScheduled = false;
+  const onResize = (): void => {
+    if (restartScheduled) return;
+    if (isPortrait(scene) !== portraitAtCreate) {
+      restartScheduled = true;
+      scene.scene.restart();
+    }
+  };
+  scene.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+  scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, onResize);
   });
 }
 
