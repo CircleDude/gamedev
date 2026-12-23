@@ -1,7 +1,6 @@
 import Phaser from 'phaser';
-import { Match3Scene } from './Match3Scene';
 import { MenuScene } from './MenuScene';
-import { GameScene } from './GameScene';
+import { Match3Scene } from './Match3Scene';
 import { LevelSelectScene } from './LevelSelectScene';
 import { SkinOverlayScene } from './SkinOverlayScene';
 import { SettingsOverlayScene } from './SettingsOverlayScene';
@@ -14,14 +13,12 @@ export function createGame(parent: string): Phaser.Game {
     width: GAME_WIDTH,
     height: GAME_HEIGHT,
     backgroundColor: '#0f172a',
-    // Первая в массиве сцена стартует автоматически — это Match3Scene
-    // (экспериментальный геймплей match-3). Старые сцены остаются
-    // зарегистрированными, но не автостартуют.
+    // Первая в массиве сцена стартует автоматически — это геймплей (Match3Scene).
+    // Главное меню открывается из игры по Esc/P (см. Match3Scene.setupInput).
     // Оверлеи идут последними — рендерятся поверх всех остальных сцен.
     scene: [
       Match3Scene,
       MenuScene,
-      GameScene,
       LevelSelectScene,
       SkinOverlayScene,
       SettingsOverlayScene,

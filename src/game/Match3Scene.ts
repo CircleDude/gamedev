@@ -1,12 +1,20 @@
 import Phaser from 'phaser';
 import { ColorBall } from './ColorBall';
 import { Hoop } from './Hoop';
-import { BALL_SKINS, ensureBallTexture, ensureSolidBallTexture, getBallSkin } from './ballSkins';
+import {
+  BALL_SKINS,
+  ensureBallTexture,
+  ensureSolidBallTexture,
+  getBallSkin,
+  initBallSkinRegistry,
+} from './ballSkins';
 import {
   BALL_RADIUS,
   BALL_RESTING_THRESH,
   COLOR_BALL_RADIUS,
   GRAVITY_Y,
+  MATCH3_AIM_DESCENT_MS,
+  MATCH3_AIM_SPAWN_Y,
   MATCH3_AIM_Y,
   MATCH3_CLOSE_TOLERANCE,
   MATCH3_CLOSE_TOLERANCE_MAX,
@@ -28,7 +36,12 @@ import {
   MATCH3_PARTICLE_COUNT,
   MATCH3_PARTICLE_LIFETIME,
   MATCH3_PARTICLE_RADIUS,
+  MATCH3_RESPAWN_DELAY_MS,
+  MATCH3_RESPAWN_MARGIN,
+  MATCH3_RESPAWN_SPAWN_Y,
+  MATCH3_RESPAWN_SPEED,
   MATCH3_TUNNEL_TOP_Y,
+  MATTER_VELOCITY_SCALE,
   WALL_COLOR,
   WALL_EDGE_COLOR,
   WALL_FRICTION,
@@ -37,7 +50,6 @@ import {
 } from './constants';
 import type { HoopConfig } from './levels';
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
-import { createArenaBounds } from './arena';
 import { ToleranceSlider } from './ui/ToleranceSlider';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
@@ -84,6 +96,8 @@ export class Match3Scene extends Phaser.Scene {
   private adjacency = new Map<number, Set<number>>();
   /** Дедлайны исчезновения помеченных мячей (id тела → время scene.now). */
   private pendingRemoval = new Map<number, number>();
+  /** Мячи, улетевшие за экран и ожидающие возврата (мяч → время возврата, scene.now). */
+  private respawnQueue = new Map<ColorBall, number>();
 
   private colorThrowIndex = 0;
   private basketballTextureKey = '';
@@ -93,8 +107,14 @@ export class Match3Scene extends Phaser.Scene {
 
   /** Мяч-прицел над стаканом: визуальный образ следующего мяча. */
   private aimImage!: Phaser.GameObjects.Image;
-  /** Текущий x мяча-прицела (ограничен шириной стакана). */
+  /** Текущий x мяча-прицела (следует за курсором в пределах экрана). */
   private aimX = 0;
+  /** Текущий y мяча-прицела: опускается сверху к линии прицела. */
+  private aimY = MATCH3_AIM_Y;
+  /** Прогресс спуска мяча-прицела, мс. */
+  private aimDescentElapsed = 0;
+  /** Идёт ли сейчас спуск мяча-прицела. */
+  private aimDescending = false;
   /** Радиус следующего мяча (зависит от фазы). */
   private aimRadius = BALL_RADIUS;
 
@@ -126,6 +146,11 @@ export class Match3Scene extends Phaser.Scene {
     slider.setVisible(!slider.isVisible());
   };
 
+  /** Esc или P — выйти в главное меню (игра стартует сразу с геймплея). */
+  private readonly onOpenMenu = (): void => {
+    this.scene.start('MenuScene');
+  };
+
   constructor() {
     super('Match3Scene');
   }
@@ -139,6 +164,7 @@ export class Match3Scene extends Phaser.Scene {
     this.bodyMap = new Map();
     this.adjacency = new Map();
     this.pendingRemoval = new Map();
+    this.respawnQueue = new Map();
 
     // Один Graphics-слой для соединительных линий близких мячей;
     // очищается и перерисовывается каждый кадр (см. updateCloseLinks).
@@ -148,7 +174,8 @@ export class Match3Scene extends Phaser.Scene {
     this.matter.world.setGravity(0, GRAVITY_Y);
     disableMatterAutoUpdate(this);
     setRestingThresh(BALL_RESTING_THRESH);
-    createArenaBounds(this);
+    // Границы арены в новом геймплее не нужны: мяч, улетевший за экран,
+    // возвращается через задержку (см. processRespawns). Стенки стакана остаются.
 
     // Текстуры цветных мячей, подсветки и частиц (canvas, кэш по ключу).
     this.colorTextureKeys = MATCH3_PALETTE.map((color, index) =>
@@ -167,6 +194,8 @@ export class Match3Scene extends Phaser.Scene {
       MATCH3_PARTICLE_RADIUS,
     );
     // Баскетбольный мяч (текстура скина) — для свободного мяча фазы basketball.
+    // Сцена может стартовать первой, поэтому скин инициализируем здесь же.
+    initBallSkinRegistry(this.registry);
     const skinId = (this.registry.get('ballSkin') as string | undefined) ?? BALL_SKINS[0].id;
     this.basketballTextureKey = ensureBallTexture(this, getBallSkin(skinId));
 
@@ -189,9 +218,9 @@ export class Match3Scene extends Phaser.Scene {
     for (const ball of this.freeBasketballs) {
       ball.update(delta);
     }
-    this.updateAimPosition();
+    this.processRespawns();
+    this.updateAimPosition(delta);
     this.hoop.update(delta);
-    this.checkBasketballInCup();
     this.updateCloseLinks();
     this.processPendingRemovals();
     this.runMatchDetection();
@@ -304,7 +333,15 @@ export class Match3Scene extends Phaser.Scene {
     this.aimImage = this.add.image(0, MATCH3_AIM_Y, this.basketballTextureKey);
     this.aimX = (MATCH3_CUP_LEFT_X + MATCH3_CUP_RIGHT_X) / 2;
     this.refreshAimBall();
-    this.aimImage.setPosition(this.aimX, MATCH3_AIM_Y);
+    this.startAimDescent();
+  }
+
+  /** Запускает спуск мяча-прицела сверху к линии прицела (см. updateAimPosition). */
+  private startAimDescent(): void {
+    this.aimY = MATCH3_AIM_SPAWN_Y;
+    this.aimDescentElapsed = 0;
+    this.aimDescending = true;
+    this.aimImage.setPosition(this.aimX, this.aimY);
   }
 
   /** Обновляет вид мяча-прицела под текущую фазу (текстура и радиус). */
@@ -319,47 +356,74 @@ export class Match3Scene extends Phaser.Scene {
     this.aimImage.setTexture(this.colorTextureKeys[index]);
   }
 
-  /** Двигает мяч-прицел за курсором по горизонтали в пределах ширины стакана. */
-  private updateAimPosition(): void {
-    const minX = MATCH3_CUP_LEFT_X + this.aimRadius;
-    const maxX = MATCH3_CUP_RIGHT_X - this.aimRadius;
+  /**
+   * Двигает мяч-прицел за курсором по горизонтали. Прицел больше не ограничен
+   * рамками стакана (может выходить за них), но остаётся в пределах экрана.
+   * По вертикали прицел опускается сверху к линии прицела (см. startAimDescent).
+   */
+  private updateAimPosition(delta: number): void {
+    const minX = this.aimRadius;
+    const maxX = this.scale.width - this.aimRadius;
     this.aimX = Phaser.Math.Clamp(this.input.activePointer.worldX, minX, maxX);
-    this.aimImage.setPosition(this.aimX, MATCH3_AIM_Y);
+
+    if (this.aimDescending) {
+      this.aimDescentElapsed += delta;
+      const t = Math.min(this.aimDescentElapsed / MATCH3_AIM_DESCENT_MS, 1);
+      // ease-out: быстрый старт и мягкая остановка у линии прицела.
+      const eased = 1 - (1 - t) ** 3;
+      this.aimY = MATCH3_AIM_SPAWN_Y + (MATCH3_AIM_Y - MATCH3_AIM_SPAWN_Y) * eased;
+      if (t >= 1) {
+        this.aimY = MATCH3_AIM_Y;
+        this.aimDescending = false;
+      }
+    }
+
+    this.aimImage.setPosition(this.aimX, this.aimY);
   }
 
   /**
-   * Сбрасывает мяч-прицел в стакан: создаёт физический мяч над стаканом
-   * (дальше он падает под действием гравитации) и готовит следующий прицел.
+   * Сбрасывает мяч-прицел: создаёт физический мяч в текущей точке прицела
+   * (далее он падает под действием гравитации). Если прицел ещё не добрался
+   * до линии (идёт спуск), мяч просто падает дальше оттуда. Затем готовит
+   * следующий прицел — он снова спускается сверху.
    */
   private dropAimBall(): void {
+    const spawnX = this.aimImage.x;
+    const spawnY = this.aimImage.y;
     if (this.phase === 'basketball') {
       const ball = new ColorBall(
         this,
-        this.aimX,
-        MATCH3_AIM_Y,
+        spawnX,
+        spawnY,
         this.basketballTextureKey,
         this.highlightTextureKey,
         -1,
         BALL_RADIUS,
       );
+      ball.markActive();
       this.freeBasketballs.push(ball);
+      // Первый бросок — баскетбольный. Сразу переходим к цветным, иначе
+      // до попадания в стакан баскетбольный мяч можно было бы «дюпнуть».
+      this.switchToColorPhase();
     } else {
       const index = this.colorThrowIndex % MATCH3_PALETTE.length;
       const ball = new ColorBall(
         this,
-        this.aimX,
-        MATCH3_AIM_Y,
+        spawnX,
+        spawnY,
         this.colorTextureKeys[index],
         this.highlightTextureKey,
         index,
         COLOR_BALL_RADIUS,
       );
+      ball.markActive();
       this.liveBalls.push(ball);
       this.bodyMap.set(ball.getBodyId(), ball);
       this.colorThrowIndex += 1;
     }
-    // Новый прицел. В фазе basketball он остаётся баскетбольным до попадания.
+    // Новый прицел спускается сверху к линии прицела.
     this.refreshAimBall();
+    this.startAimDescent();
   }
 
   /** Пробел и ЛКМ — сброс мяча; обработчики снимаются при shutdown сцены. */
@@ -367,32 +431,58 @@ export class Match3Scene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown);
     const keyboard = this.input.keyboard;
     keyboard?.on('keydown-SPACE', this.onDropKey);
+    keyboard?.on('keydown-ESC', this.onOpenMenu);
+    keyboard?.on('keydown-P', this.onOpenMenu);
     this.events.once('shutdown', () => {
       this.input.off('pointerdown', this.onPointerDown);
       keyboard?.off('keydown-SPACE', this.onDropKey);
+      keyboard?.off('keydown-ESC', this.onOpenMenu);
+      keyboard?.off('keydown-P', this.onOpenMenu);
     });
   }
 
-  // --- Переключение фазы ---
+  // --- Возврат улетевших мячей ---
 
-  /** Баскетбольный мяч внутри стакана (AABB) → переход в фазу цветных бросков. */
-  private checkBasketballInCup(): void {
-    if (this.phase !== 'basketball') return;
-    for (const ball of this.freeBasketballs) {
-      const x = ball.getX();
-      const y = ball.getY();
-      const inside =
-        x > MATCH3_CUP_LEFT_X &&
-        x < MATCH3_CUP_RIGHT_X &&
-        y > MATCH3_CUP_TOP_Y &&
-        y < MATCH3_CUP_FUNNEL_Y;
-      if (inside) {
-        this.switchToColorPhase();
-        return;
+  /**
+   * Мячи, улетевшие за нижний край экрана, через задержку возвращаются в игру:
+   * падают с большой скоростью в случайное место стакана. Работает и для
+   * цветных мячей, и для свободных баскетбольных.
+   */
+  private processRespawns(): void {
+    const now = this.time.now;
+    this.collectFallenBalls(this.liveBalls, now);
+    this.collectFallenBalls(this.freeBasketballs, now);
+
+    for (const [ball, time] of this.respawnQueue) {
+      if (time > now) continue;
+      this.respawnQueue.delete(ball);
+      this.respawnBall(ball);
+    }
+  }
+
+  /** Ставит в очередь мячи, улетевшие за нижний край экрана. */
+  private collectFallenBalls(balls: ColorBall[], now: number): void {
+    const limit = this.scale.height + MATCH3_RESPAWN_MARGIN;
+    for (const ball of balls) {
+      if (this.respawnQueue.has(ball)) continue;
+      if (ball.getY() > limit) {
+        this.respawnQueue.set(ball, now + MATCH3_RESPAWN_DELAY_MS);
       }
     }
   }
 
+  /** Возвращает мяч: телепорт над стаканом + большая скорость вниз. */
+  private respawnBall(ball: ColorBall): void {
+    const margin = ball.radius + 4;
+    const x = Phaser.Math.Between(MATCH3_CUP_LEFT_X + margin, MATCH3_CUP_RIGHT_X - margin);
+    ball.setPosition(x, MATCH3_RESPAWN_SPAWN_Y);
+    ball.setVelocity(0, MATCH3_RESPAWN_SPEED * MATTER_VELOCITY_SCALE);
+    ball.markActive();
+  }
+
+  // --- Переключение фазы ---
+
+  /** Переход к цветным броскам: следующий мяч-прицел — цветной (см. dropAimBall). */
   private switchToColorPhase(): void {
     this.phase = 'color';
     this.colorThrowIndex = 0;
@@ -527,6 +617,7 @@ export class Match3Scene extends Phaser.Scene {
       this.bodyMap.delete(ids[i]);
       this.pendingRemoval.delete(ids[i]);
       this.adjacency.delete(ids[i]);
+      this.respawnQueue.delete(ball);
       const index = this.liveBalls.indexOf(ball);
       if (index >= 0) this.liveBalls.splice(index, 1);
       ball.destroy();
@@ -563,7 +654,7 @@ export class Match3Scene extends Phaser.Scene {
       .text(
         width / 2,
         height - 18,
-        'Пробел или ЛКМ — сбросить мяч в стакан · T — допуск близости',
+        'Пробел или ЛКМ — сбросить мяч · Esc или P — меню · T — допуск близости',
         {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '15px',

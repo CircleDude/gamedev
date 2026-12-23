@@ -58,3 +58,14 @@ npm run build
 - небольшим;
 - запускаемым на слабом компьютере;
 - пригодным для последующей публикации и сбора игровых метрик.
+
+## План и правила курса
+
+Требования преподавателя, свод правил разработки и дорожная карта собраны в папке [`docs/course/`](./docs/course/README.md):
+
+- [`docs/course/COURSE_RULES.md`](./docs/course/COURSE_RULES.md) — правила разработки из всех лекций;
+- [`docs/course/HOMEWORK.md`](./docs/course/HOMEWORK.md) — матрица ДЗ и требований (заполняется по мере проверки);
+- [`docs/course/DEVELOPMENT_PLAN.md`](./docs/course/DEVELOPMENT_PLAN.md) — дорожная карта до релиза и версии 1.1;
+- [`docs/course/ARCHITECTURE.md`](./docs/course/ARCHITECTURE.md) — карта текущей архитектуры.
+
+Перед задачей сверяйся с планом, после изменения — обновляй статусы.

@@ -47,7 +47,9 @@ export interface LevelConfig {
   stars?: StarPosition[]; // позиции звёзд; нет поля = звёзд на уровне нет
 }
 
-// Механики уровней как данные (раньше были зашиты в GameScene условиями по индексу).
+// Механики уровней как данные. Сейчас LEVELS — каркас-задел под будущие уровни
+// (геймплей Match3 пока строит один стакан сам); обработчики механик добавятся
+// вместе с уровнями.
 const HINT_FEATURES: LevelFeature[] = [{ type: 'hintTrajectory' }];
 const PHASE2_FEATURES: LevelFeature[] = [{ type: 'rotatingHoop' }, { type: 'lowGravity' }];
 const NO_FEATURES: LevelFeature[] = [];

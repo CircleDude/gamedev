@@ -78,7 +78,7 @@ export class LevelSelectScene extends Phaser.Scene {
     }
   }
 
-  /** Открытый уровень: номер слева, звёзды по центру, клик → GameScene; пройденный — с галочкой. */
+  /** Открытый уровень: номер слева, звёзды по центру, клик → Match3Scene; пройденный — с галочкой. */
   private createUnlockedTile(index: number, x: number, y: number, done: boolean): void {
     new MenuButton(this, x, y, {
       label: `${index + 1}`,
@@ -89,7 +89,7 @@ export class LevelSelectScene extends Phaser.Scene {
       onClick: () => {
         setLastLevel(index);
         this.registry.set('level', index);
-        this.scene.start('GameScene');
+        this.scene.start('Match3Scene');
       },
     });
     // Звёзды уровня: собранная — закрашена, несобранная — только обводка.
