@@ -33,8 +33,10 @@ export function createGame(parent: string): Phaser.Game {
       },
     },
     scale: {
-      mode: Phaser.Scale.FIT,
-      autoCenter: Phaser.Scale.CENTER_BOTH,
+      // Холст занимает всё окно браузера — зона управления становится «всё окно».
+      // Мир 960×640 камеры сцен масштабирует и центрирует (см. viewport.ts).
+      mode: Phaser.Scale.RESIZE,
+      autoCenter: Phaser.Scale.NO_CENTER,
     },
   };
 

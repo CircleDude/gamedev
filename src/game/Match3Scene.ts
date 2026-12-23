@@ -20,6 +20,8 @@ import {
   CONFETTI_LIFETIME,
   CONFETTI_SPEED_MAX,
   CONFETTI_SPEED_MIN,
+  GAME_HEIGHT,
+  GAME_WIDTH,
   GRAVITY_Y,
   MATCH3_AIM_DESCENT_MS,
   MATCH3_AIM_SPAWN_Y,
@@ -62,6 +64,7 @@ import {
 import { LEVELS, TUTORIAL_STAGES, type HoopConfig, type TutorialStageConfig } from './levels';
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
 import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel } from './storage';
+import { fitWorldCamera, visibleWorldBounds } from './viewport';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
 const MATCH3_HOOP: HoopConfig = {
@@ -77,6 +80,12 @@ const MATCH3_COLUMNS = 4;
 const MATCH3_RANDOM_COLUMNS = 6;
 /** Зазор между мячами стартовой сетки, px. */
 const MATCH3_SPAWN_GAP = 4;
+
+/** Экранная кнопка паузы — нужна на телефоне, где нет клавиш Esc/P. */
+const PAUSE_BUTTON_LABEL = 'Пауза';
+const PAUSE_BUTTON_WIDTH = 108;
+const PAUSE_BUTTON_HEIGHT = 44;
+const PAUSE_BUTTON_MARGIN = 16;
 
 /** Фаза геймплея: сначала баскетбольный бросок, затем цветные. */
 type Match3Phase = 'basketball' | 'color';
@@ -153,9 +162,14 @@ export class Match3Scene extends Phaser.Scene {
   /** Слой соединительных линий близких мячей одного цвета (перерисовка за кадр). */
   private matchLines!: Phaser.GameObjects.Graphics;
 
+  /** Экранная кнопка паузы (для тач-устройств, где нет клавиш Esc/P). */
+  private pauseButton?: MenuButton;
+
   // Обработчики ввода хранятся ссылками, чтобы снять их при shutdown сцены.
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
     if (!pointer.leftButtonDown()) return;
+    // Тап по кнопке паузы не должен заодно сбрасывать мяч (см. createPauseButton).
+    if (this.pauseButton?.contains(pointer.worldX, pointer.worldY)) return;
     this.dropAimBall();
   };
   /** Пробел — сбросить мяч-прицел в стакан. */
@@ -177,6 +191,9 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   create(): void {
+    // Мир центрируется в окне браузера (холст занимает всё окно).
+    fitWorldCamera(this);
+
     // Сцена может перезапускаться — сбрасываем состояние.
     this.phase = 'basketball';
     this.colorThrowIndex = 0;
@@ -258,6 +275,7 @@ export class Match3Scene extends Phaser.Scene {
     this.spawnInitialBalls();
     this.createAimBall();
     this.createHint();
+    this.createPauseButton();
     this.setupInput();
   }
 
@@ -411,7 +429,10 @@ export class Match3Scene extends Phaser.Scene {
       const row = Math.floor(i / MATCH3_COLUMNS);
       const x = startX + col * spacing;
       const y = bottomY - row * spacing;
-      this.spawnColorBall(x, y, i % this.activeColorCount);
+      // Цвет по кругу, но без мгновенного match: соседние мячи не должны
+      // складываться в группу 3+ с первого кадра (см. pickSpawnColor).
+      const color = this.pickSpawnColor(x, y, i % this.activeColorCount);
+      this.spawnColorBall(x, y, color);
     }
   }
 
@@ -457,7 +478,10 @@ export class Match3Scene extends Phaser.Scene {
       heightInColumn[col] += 1;
       const x = startX + col * spacing;
       const y = bottomY - row * spacing;
-      const color = Phaser.Math.Between(0, this.activeColorCount - 1);
+      // Случайный цвет, но не образующий сразу группу 3+ с уже поставленными
+      // мячами — иначе стакан «схлопывался» бы в первый же кадр.
+      const preferred = Phaser.Math.Between(0, this.activeColorCount - 1);
+      const color = this.pickSpawnColor(x, y, preferred);
       this.spawnColorBall(x, y, color);
     }
   }
@@ -475,6 +499,68 @@ export class Match3Scene extends Phaser.Scene {
     );
     this.liveBalls.push(ball);
     this.bodyMap.set(ball.getBodyId(), ball);
+  }
+
+  /**
+   * Проверяет, создаст ли мяч цвета colorIndex в точке (x, y) сразу группу из
+   * MATCH3_MIN_MATCH и более мячей того же цвета. Считаем связную компоненту
+   * того же цвета, к которой присоединился бы новый мяч, по тому же критерию
+   * близости, что и match-детекция (расстояние ≤ r1 + r2 + MATCH3_CLOSE_TOLERANCE).
+   * Нужно, чтобы стартовое наполнение стакана не исчезало в первый же кадр.
+   */
+  private createsImmediateMatch(x: number, y: number, colorIndex: number): boolean {
+    const visited = new Set<number>();
+    const stack: ColorBall[] = [];
+    for (const ball of this.liveBalls) {
+      if (ball.colorIndex !== colorIndex) continue;
+      if (this.isCloseToPoint(ball, x, y)) {
+        visited.add(ball.getBodyId());
+        stack.push(ball);
+      }
+    }
+    let connected = 0;
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      connected += 1;
+      for (const other of this.liveBalls) {
+        if (other.colorIndex !== colorIndex) continue;
+        const id = other.getBodyId();
+        if (visited.has(id)) continue;
+        const dx = other.getX() - current.getX();
+        const dy = other.getY() - current.getY();
+        const reach = current.radius + other.radius + MATCH3_CLOSE_TOLERANCE;
+        if (dx * dx + dy * dy <= reach * reach) {
+          visited.add(id);
+          stack.push(other);
+        }
+      }
+    }
+    // Новая группа = сам мяч + все достижимые мячи того же цвета.
+    return connected + 1 >= MATCH3_MIN_MATCH;
+  }
+
+  /** Лежит ли мяч достаточно близко к точке (x, y), чтобы считаться соседним. */
+  private isCloseToPoint(ball: ColorBall, x: number, y: number): boolean {
+    const dx = ball.getX() - x;
+    const dy = ball.getY() - y;
+    const reach = ball.radius + COLOR_BALL_RADIUS + MATCH3_CLOSE_TOLERANCE;
+    return dx * dx + dy * dy <= reach * reach;
+  }
+
+  /**
+   * Цвет стартового мяча с учётом «анти-match»: сначала пробуем preferred
+   * (по кругу на предсказуемых уровнях или случайный на поздних), а если он
+   * сразу даёт группу 3+, перебираем остальные цвета палитры. Если ни один не
+   * подошёл (крайне редко) — возвращаем preferred.
+   */
+  private pickSpawnColor(x: number, y: number, preferred: number): number {
+    if (this.activeColorCount <= 1) return preferred;
+    if (!this.createsImmediateMatch(x, y, preferred)) return preferred;
+    for (let offset = 1; offset < this.activeColorCount; offset++) {
+      const candidate = (preferred + offset) % this.activeColorCount;
+      if (!this.createsImmediateMatch(x, y, candidate)) return candidate;
+    }
+    return preferred;
   }
 
   // --- Мяч-прицел и сброс в стакан ---
@@ -512,9 +598,14 @@ export class Match3Scene extends Phaser.Scene {
    * По вертикали прицел опускается сверху к линии прицела (см. startAimDescent).
    */
   private updateAimPosition(delta: number): void {
-    const minX = this.aimRadius;
-    const maxX = this.scale.width - this.aimRadius;
-    this.aimX = Phaser.Math.Clamp(this.input.activePointer.worldX, minX, maxX);
+    // Зона управления — всё окно браузера: прицел следует за курсором по всей
+    // видимой области мира (сам мир + поля фона), упираясь только в края окна.
+    const view = visibleWorldBounds(this);
+    const minX = view.x + this.aimRadius;
+    const maxX = view.x + view.width - this.aimRadius;
+    const pointer = this.input.activePointer;
+    const worldX = view.x + pointer.x / this.cameras.main.zoomX;
+    this.aimX = Phaser.Math.Clamp(worldX, minX, maxX);
 
     if (this.aimDescending) {
       this.aimDescentElapsed += delta;
@@ -625,7 +716,8 @@ export class Match3Scene extends Phaser.Scene {
 
   /** Ставит в очередь мячи, улетевшие за нижний край экрана. */
   private collectFallenBalls(balls: ColorBall[], now: number): void {
-    const limit = this.scale.height + MATCH3_RESPAWN_MARGIN;
+    const view = visibleWorldBounds(this);
+    const limit = view.y + view.height + MATCH3_RESPAWN_MARGIN;
     for (const ball of balls) {
       if (this.respawnQueue.has(ball)) continue;
       if (ball.getY() > limit) {
@@ -638,7 +730,8 @@ export class Match3Scene extends Phaser.Scene {
   private respawnBall(ball: ColorBall): void {
     const margin = ball.radius + 4;
     const x = Phaser.Math.Between(MATCH3_CUP_LEFT_X + margin, MATCH3_CUP_RIGHT_X - margin);
-    ball.setPosition(x, MATCH3_RESPAWN_SPAWN_Y);
+    const view = visibleWorldBounds(this);
+    ball.setPosition(x, view.y + MATCH3_RESPAWN_SPAWN_Y);
     ball.setVelocity(0, MATCH3_RESPAWN_SPEED * MATTER_VELOCITY_SCALE);
     ball.markActive();
   }
@@ -877,15 +970,17 @@ export class Match3Scene extends Phaser.Scene {
 
   /** Экран завершения: заголовок и кнопки перехода. */
   private showWinOverlay(): void {
-    const { width, height } = this.scale;
+    const cx = GAME_WIDTH / 2;
+    const cy = GAME_HEIGHT / 2;
+    const view = visibleWorldBounds(this);
     this.add
-      .rectangle(width / 2, height / 2, width, height, 0x0f172a, 0.72)
+      .rectangle(cx, cy, view.width, view.height, 0x0f172a, 0.72)
       .setInteractive()
       .setDepth(20);
 
     const content = this.winOverlayContent();
     this.add
-      .text(width / 2, height / 2 - 70, content.title, {
+      .text(cx, cy - 70, content.title, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '32px',
         fontStyle: 'bold',
@@ -894,7 +989,7 @@ export class Match3Scene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setDepth(21);
 
-    const primary = new MenuButton(this, width / 2, height / 2 + 10, {
+    const primary = new MenuButton(this, cx, cy + 10, {
       label: content.primary.label,
       width: 280,
       height: 56,
@@ -904,7 +999,7 @@ export class Match3Scene extends Phaser.Scene {
     primary.container.setDepth(21);
 
     if (content.showMenu) {
-      const menu = new MenuButton(this, width / 2, height / 2 + 86, {
+      const menu = new MenuButton(this, cx, cy + 86, {
         label: 'В меню',
         width: 280,
         height: 56,
@@ -977,20 +1072,35 @@ export class Match3Scene extends Phaser.Scene {
   // --- Вспомогательный визуал ---
 
   private createHint(): void {
-    const { width, height } = this.scale;
     const text =
       this.tutorialStage === 0
         ? 'Обучение: бросайте только красные мячи — соберите 3 одного цвета'
         : this.tutorialStage !== null
           ? 'Обучение: соберите 3 мяча одного цвета'
-          : 'Пробел или ЛКМ — сбросить мяч · Esc или P — пауза';
+          : 'Пробел или ЛКМ — сбросить мяч · Esc, P или «Пауза» — пауза';
     this.add
-      .text(width / 2, height - 18, text, {
+      .text(GAME_WIDTH / 2, GAME_HEIGHT - 18, text, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '15px',
         color: '#cbd5e1',
       })
       .setOrigin(0.5, 0.5);
+  }
+
+  /**
+   * Кнопка паузы в правом верхнем углу. На телефоне нет клавиш Esc/P, поэтому
+   * паузу можно вызвать тапом. Клик по кнопке не сбрасывает мяч (см. onPointerDown).
+   */
+  private createPauseButton(): void {
+    const x = GAME_WIDTH - PAUSE_BUTTON_MARGIN - PAUSE_BUTTON_WIDTH / 2;
+    const y = PAUSE_BUTTON_MARGIN + PAUSE_BUTTON_HEIGHT / 2;
+    this.pauseButton = new MenuButton(this, x, y, {
+      label: PAUSE_BUTTON_LABEL,
+      width: PAUSE_BUTTON_WIDTH,
+      height: PAUSE_BUTTON_HEIGHT,
+      withPhysics: false,
+      onClick: () => this.onPause(),
+    });
   }
 
 }

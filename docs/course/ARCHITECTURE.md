@@ -10,7 +10,7 @@
 
 | Слой | Файлы | Ответственность |
 |---|---|---|
-| Точка входа | [`main.ts`](../../src/main.ts), [`config.ts`](../../src/game/config.ts) | Создание игры, список и порядок сцен, физика, масштаб |
+| Точка входа | [`main.ts`](../../src/main.ts), [`config.ts`](../../src/game/config.ts) | Создание игры, список и порядок сцен, физика, масштаб (`Scale.RESIZE` — холст на всё окно) |
 | Сцены | [`MenuScene.ts`](../../src/game/MenuScene.ts), [`Match3Scene.ts`](../../src/game/Match3Scene.ts), [`LevelSelectScene.ts`](../../src/game/LevelSelectScene.ts), [`SkinOverlayScene.ts`](../../src/game/SkinOverlayScene.ts), [`SettingsOverlayScene.ts`](../../src/game/SettingsOverlayScene.ts), [`PauseOverlayScene.ts`](../../src/game/PauseOverlayScene.ts) | Экраны и координация игрового мира |
 | Игровые объекты | [`ColorBall.ts`](../../src/game/ColorBall.ts), [`Hoop.ts`](../../src/game/Hoop.ts) | Цветные мячи match-3, корзина |
 | Уровни | [`levels.ts`](../../src/game/levels.ts) | Декларативное описание уровней (каркас под будущие уровни) |
@@ -18,6 +18,7 @@
 | Настройки | [`constants.ts`](../../src/game/constants.ts) | Все игровые параметры (числа) |
 | Данные | [`storage.ts`](../../src/game/storage.ts) | Прогресс и скин в `localStorage` |
 | Служебное | [`version.ts`](../../src/game/version.ts), [`analytics.ts`](../../src/game/analytics.ts), [`ballSkins.ts`](../../src/game/ballSkins.ts), [`Star.ts`](../../src/game/Star.ts), [`levelSnake.ts`](../../src/game/levelSnake.ts), [`ui/MenuButton.ts`](../../src/game/ui/MenuButton.ts) | Версия, телеметрия, генерация текстур, раскладка шаров уровней, UI-компоненты |
+| Вьюпорт | [`viewport.ts`](../../src/game/viewport.ts) | Адаптация фиксированного мира 960×640 под окно: масштаб/центрирование камеры, видимая область мира (зона управления — всё окно) |
 
 ## Сцены (порядок в [`config.ts`](../../src/game/config.ts))
 

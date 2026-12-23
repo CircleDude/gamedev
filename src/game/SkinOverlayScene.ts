@@ -10,6 +10,7 @@ import Phaser from 'phaser';
 import { BALL_SKINS, ensureBallTexture } from './ballSkins';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { saveSkinId } from './storage';
+import { fitWorldCamera, visibleWorldBounds } from './viewport';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -45,12 +46,14 @@ export class SkinOverlayScene extends Phaser.Scene {
   }
 
   create(): void {
+    fitWorldCamera(this);
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
+    const view = visibleWorldBounds(this);
 
-    // Подложка на весь экран: клик вне панели закрывает оверлей.
+    // Подложка на всё окно: клик вне панели закрывает оверлей.
     this.add
-      .rectangle(cx, cy, GAME_WIDTH, GAME_HEIGHT, BACKDROP_COLOR, BACKDROP_ALPHA)
+      .rectangle(cx, cy, view.width, view.height, BACKDROP_COLOR, BACKDROP_ALPHA)
       .setInteractive()
       .on('pointerup', () => this.closeOverlay());
 

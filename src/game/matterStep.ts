@@ -6,6 +6,7 @@
  */
 
 import Phaser from 'phaser';
+import { MATTER_MAX_STEP_MS } from './constants';
 
 /**
  * Модуль MatterJS (в рантайме Phaser.Physics.Matter.Matter, в типах не описан).
@@ -24,9 +25,12 @@ export function disableMatterAutoUpdate(scene: Phaser.Scene): void {
   (scene.matter.world as unknown as { autoUpdate: boolean }).autoUpdate = false;
 }
 
-/** Ручной шаг Matter-движка с реальной дельтой кадра. */
+/** Ручной шаг Matter-движка с реальной дельтой кадра (с защитой от больших скачков). */
 export function stepMatterWorld(scene: Phaser.Scene, delta: number): void {
-  Matter.Engine.update((scene.matter.world as unknown as { engine: unknown }).engine, delta);
+  // Ограничиваем шаг: большой delta (первый кадр после загрузки, лаг) заставляет
+  // Matter разнести тела. Кэп 1000/30 мс на 30+ FPS ничего не меняет.
+  const step = Math.min(delta, MATTER_MAX_STEP_MS);
+  Matter.Engine.update((scene.matter.world as unknown as { engine: unknown }).engine, step);
 }
 
 /** Разрешает мелкие отскоки: стандартный порог Matter (~4) заставляет тела «прилипать». */

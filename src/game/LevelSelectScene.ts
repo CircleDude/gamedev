@@ -25,6 +25,7 @@ import {
 import { LEVEL_NODES, type LevelNode } from './levels';
 import { drawBallLink, snakePositions, type SnakePoint } from './levelSnake';
 import { loadProgress, setLastLevel } from './storage';
+import { fitWorldCamera } from './viewport';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
@@ -48,6 +49,9 @@ export class LevelSelectScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Мир центрируется в окне браузера (холст занимает всё окно).
+    fitWorldCamera(this);
+
     const progress = loadProgress();
     const states = this.buildStates(progress.unlocked, progress.completed, progress.tutorialDone);
     const positions = snakePositions(LEVEL_NODES.length);

@@ -8,6 +8,7 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { MenuButton } from './ui/MenuButton';
+import { fitWorldCamera, visibleWorldBounds } from './viewport';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -34,11 +35,13 @@ export class PauseOverlayScene extends Phaser.Scene {
   }
 
   create(): void {
+    fitWorldCamera(this);
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
+    const view = visibleWorldBounds(this);
 
-    // Подложка на весь экран (без закрытия по клику — пауза требует выбора).
-    this.add.rectangle(cx, cy, GAME_WIDTH, GAME_HEIGHT, BACKDROP_COLOR, BACKDROP_ALPHA);
+    // Подложка на всё окно (без закрытия по клику — пауза требует выбора).
+    this.add.rectangle(cx, cy, view.width, view.height, BACKDROP_COLOR, BACKDROP_ALPHA);
 
     this.add
       .rectangle(cx, cy, PANEL_WIDTH, PANEL_HEIGHT, PANEL_BG_COLOR)
