@@ -13,7 +13,7 @@ import { createSnow } from './snow';
 import { fitUiCamera } from './viewport';
 import { track } from './analytics';
 
-const TITLE_TEXT = 'Игра';
+const TITLE_TEXT = 'Новогодние шары';
 const TITLE_Y = 85;
 const BUTTON_WIDTH = 260;
 const BUTTON_HEIGHT = 56;
