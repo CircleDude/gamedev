@@ -71,6 +71,7 @@ import {
 import { LEVELS, TUTORIAL_STAGES, type HoopConfig, type TutorialStageConfig } from './levels';
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
 import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel } from './storage';
+import { startRun, track } from './analytics';
 import { createSnow } from './snow';
 import { fitWorldCamera, visibleWorldBounds } from './viewport';
 
@@ -132,6 +133,22 @@ export class Match3Scene extends Phaser.Scene {
   private tutorialAllowedColors: number[] | null = null;
   /** Победа уже засчитана — ввод и повторная проверка отключаются. */
   private won = false;
+
+  // Аналитика попытки (см. docs/ANALYTICS_PLAN.md).
+  /** Число бросков за попытку. */
+  private throwCount = 0;
+  /** Число собранных групп (матчей 3+) за попытку. */
+  private matchCount = 0;
+  /** Момент старта попытки (scene.now) — для duration_sec. */
+  private runStartedAt = 0;
+  /** Первый бросок уже отправлен в аналитику. */
+  private firstThrowTracked = false;
+  /** Переход к цветной фазе уже отправлен. */
+  private colorPhaseTracked = false;
+  /** Первый матч уже отправлен. */
+  private firstMatchTracked = false;
+  /** Итог попытки уже отправлен (game_over не дублируем). */
+  private runEnded = false;
 
   /** Цветные мячи стакана (участники match-3). */
   private liveBalls: ColorBall[] = [];
@@ -360,6 +377,9 @@ export class Match3Scene extends Phaser.Scene {
     if (this.tutorialStage === null) {
       setLastLevel(this.levelIndex);
     }
+
+    // Старт попытки в аналитике: новый run_id и событие game_start.
+    this.startAnalyticsRun();
 
     // Один Graphics-слой для соединительных линий близких мячей;
     // очищается и перерисовывается каждый кадр (см. updateCloseLinks).
@@ -768,6 +788,11 @@ export class Match3Scene extends Phaser.Scene {
    */
   private dropAimBall(): void {
     if (this.won) return;
+    this.throwCount += 1;
+    if (!this.firstThrowTracked) {
+      this.firstThrowTracked = true;
+      track('first_throw');
+    }
     const spawnX = this.aimImage.x;
     const spawnY = this.aimImage.y;
     if (this.phase === 'basketball') {
@@ -828,6 +853,8 @@ export class Match3Scene extends Phaser.Scene {
     keyboard?.on('keydown-ESC', this.onPause);
     keyboard?.on('keydown-P', this.onPause);
     this.events.once('shutdown', () => {
+      // Если попытка завершилась выходом (а не победой/переходом) — фиксируем game_over.
+      this.trackRunEnd('quit');
       this.input.off('pointerdown', this.onPointerDown);
       this.input.off('pointermove', this.onPointerMove);
       this.input.off('pointerup', this.onPointerUp);
@@ -885,6 +912,10 @@ export class Match3Scene extends Phaser.Scene {
     this.phase = 'color';
     this.colorThrowIndex = 0;
     this.refreshAimBall();
+    if (!this.colorPhaseTracked) {
+      this.colorPhaseTracked = true;
+      track('color_phase_started');
+    }
   }
 
   // --- Match-3 ---
@@ -1047,6 +1078,12 @@ export class Match3Scene extends Phaser.Scene {
         neighbors.delete(id);
       }
     }
+    // Аналитика: одна исчезнувшая группа = один матч.
+    this.matchCount += 1;
+    if (!this.firstMatchTracked) {
+      this.firstMatchTracked = true;
+      track('first_match', { throws_before: this.throwCount });
+    }
     // Пересчёт компонент — возможны цепочки после удаления.
     this.runMatchDetection();
   }
@@ -1081,6 +1118,7 @@ export class Match3Scene extends Phaser.Scene {
   /** Засчитывает победу: конфети из корзины, прогресс и экран завершения. */
   private onWin(): void {
     this.won = true;
+    this.trackRunEnd('win');
     this.spawnConfetti();
     if (this.tutorialStage === null) {
       markLevelCompleted(this.levelIndex);
@@ -1146,7 +1184,7 @@ export class Match3Scene extends Phaser.Scene {
         width: 280,
         height: 56,
         withPhysics: false,
-        onClick: () => this.scene.start('MenuScene'),
+        onClick: () => this.goToMenu(),
       });
       menu.container.setDepth(21);
     }
@@ -1183,7 +1221,7 @@ export class Match3Scene extends Phaser.Scene {
     }
     return {
       title: 'Все уровни пройдены!',
-      primary: { label: 'В меню', action: () => this.scene.start('MenuScene') },
+      primary: { label: 'В меню', action: () => this.goToMenu() },
       showMenu: false,
     };
   }
@@ -1206,9 +1244,77 @@ export class Match3Scene extends Phaser.Scene {
   /** Переход на следующий уровень. */
   private goToNextLevel(): void {
     const next = this.levelIndex + 1;
+    track('next_level', { from_level: this.levelIndex, to_level: next });
     this.registry.set('level', next);
     setLastLevel(next);
     this.scene.restart();
+  }
+
+  // --- Аналитика попытки (см. docs/ANALYTICS_PLAN.md) ---
+
+  /** Стартует новую попытку: новый run_id, события restart (не первая) и game_start. */
+  private startAnalyticsRun(): void {
+    this.throwCount = 0;
+    this.matchCount = 0;
+    this.runStartedAt = this.time.now;
+    this.firstThrowTracked = false;
+    this.colorPhaseTracked = false;
+    this.firstMatchTracked = false;
+    this.runEnded = false;
+
+    const attempt = ((this.registry.get('attempts') as number | undefined) ?? 0) + 1;
+    this.registry.set('attempts', attempt);
+    startRun();
+    if (attempt > 1) track('restart', { attempt });
+    track('game_start', { ...this.runContext(), attempt });
+  }
+
+  /** Контекст текущего уровня/ступени для параметров событий. */
+  private runContext(): Record<string, string | number | boolean> {
+    return {
+      level: this.tutorialStage === null ? this.levelIndex : -1,
+      is_tutorial: this.tutorialStage !== null,
+      tutorial_stage: this.tutorialStage ?? -1,
+      active_colors: this.activeColorCount,
+      initial_balls: this.initialBallCount,
+    };
+  }
+
+  /**
+   * Итог попытки: level_completed/tutorial_completed (при победе) и game_over.
+   * Отправляется один раз на попытку (защита от дублей через runEnded).
+   */
+  private trackRunEnd(outcome: 'win' | 'quit'): void {
+    if (this.runEnded) return;
+    this.runEnded = true;
+    const context = this.runContext();
+    if (outcome === 'win') {
+      track('level_completed', {
+        level: context.level,
+        is_tutorial: context.is_tutorial,
+        tutorial_stage: context.tutorial_stage,
+      });
+      if (this.tutorialStage !== null && this.tutorialStage >= TUTORIAL_STAGES.length - 1) {
+        track('tutorial_completed');
+      }
+    }
+    track('game_over', {
+      outcome,
+      throws: this.throwCount,
+      matches: this.matchCount,
+      duration_sec: Math.round((this.time.now - this.runStartedAt) / 1000),
+      level: context.level,
+      is_tutorial: context.is_tutorial,
+    });
+  }
+
+  /** Выход в меню после победы: фиксируем навигацию и открываем меню. */
+  private goToMenu(): void {
+    track('quit_to_menu', {
+      source: 'win',
+      level: this.tutorialStage === null ? this.levelIndex : -1,
+    });
+    this.scene.start('MenuScene');
   }
 
   // --- Вспомогательный визуал ---

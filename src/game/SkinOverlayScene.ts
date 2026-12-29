@@ -11,6 +11,7 @@ import { BALL_SKINS, ensureBallTexture } from './ballSkins';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { saveSkinId } from './storage';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { track } from './analytics';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -53,6 +54,7 @@ export class SkinOverlayScene extends Phaser.Scene {
   create(): void {
     // Портрет: камера приближена — панель сужаем, чтобы влезла по ширине экрана.
     fitUiCamera(this);
+    track('skin_opened');
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);
@@ -138,6 +140,7 @@ export class SkinOverlayScene extends Phaser.Scene {
   private selectSkin(id: string): void {
     this.registry.set('ballSkin', id);
     saveSkinId(id);
+    track('skin_changed', { skin_id: id });
     const index = BALL_SKINS.findIndex((skin) => skin.id === id);
     if (index >= 0) this.placeSelectionFrame(index);
   }

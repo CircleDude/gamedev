@@ -11,6 +11,7 @@ import { loadProgress } from './storage';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { createSnow } from './snow';
 import { fitUiCamera } from './viewport';
+import { track } from './analytics';
 
 const TITLE_TEXT = 'Игра';
 const TITLE_Y = 85;
@@ -42,6 +43,7 @@ export class MenuScene extends Phaser.Scene {
 
     this.createTitle();
     this.createButtons();
+    track('menu_opened');
   }
 
   private createTitle(): void {

@@ -27,6 +27,7 @@ import { drawBallLink, snakePositions, snakeVerticalPositions, type SnakePoint }
 import { loadProgress, setLastLevel } from './storage';
 import { createSnow } from './snow';
 import { fitUiCamera, isPortrait, visibleWorldBounds } from './viewport';
+import { track } from './analytics';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
@@ -76,6 +77,8 @@ export class LevelSelectScene extends Phaser.Scene {
 
     // Падающий снег на фоне (включается/выключается настройкой «Снег»).
     createSnow(this);
+
+    track('level_select_opened');
 
     const portrait = isPortrait(this);
 

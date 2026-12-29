@@ -10,6 +10,21 @@
 - MINOR — новые уровни, механики, экраны;
 - MAJOR — несовместимые изменения (например, формат сохранений).
 
+## 0.5.0 — Телеметрия: события основного цикла в Яндекс.Метрике
+
+**Что сделал:**
+
+- [`analytics.ts`](../../src/game/analytics.ts) стал полноценной точкой телеметрии: к каждому событию добавляется общий контекст `game_version`, псевдонимный `player_id` (создаётся один раз и хранится в `localStorage`) и `run_id` (новый на каждую попытку, `startRun`);
+- схема событий описана типом `AnalyticsEvent` — имя события совпадает с идентификатором цели в Метрике (контракт, см. [`docs/ANALYTICS_PLAN.md`](../../docs/ANALYTICS_PLAN.md));
+- подключены события навигации и настроек (`session_start`, `menu_opened`, `level_select_opened`, `skin_opened`, `settings_opened`, `skin_changed`, `setting_changed`) и игрового цикла (`game_start`, `first_throw`, `color_phase_started`, `first_match`, `level_completed`, `tutorial_completed`, `next_level`, `game_over`, `restart`, `pause_opened`, `pause_resumed`, `quit_to_menu`);
+- в `Match3Scene` считаются броски и матчи за попытку; `game_over` отправляется один раз с итогом (`outcome` win/quit), длительностью, числом бросков и матчей; состояние снимается до сброса;
+- актуализированы продуктовые вопросы (`Вопросы для метрик.txt`) под текущий match-3; добавлен план [`docs/ANALYTICS_PLAN.md`](../../docs/ANALYTICS_PLAN.md);
+- версия поднята до 0.5.0.
+
+**Что оказалось сложнее, чем ожидалось:**
+
+- `scene.stop()` геймплея не эмитит `shutdown` синхронно (Phaser обрабатывает остановку в начале следующего кадра), поэтому при выходе из паузы `game_over(quit)` приходит чуть позже `quit_to_menu`; от дублей защищает флаг `runEnded` в `Match3Scene`.
+
 ## 0.4.0 — Падающий снег на фоне и настройка его отключения
 
 **Что сделал:**

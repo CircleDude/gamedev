@@ -9,6 +9,7 @@ import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { MenuButton } from './ui/MenuButton';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { track } from './analytics';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -37,6 +38,7 @@ export class PauseOverlayScene extends Phaser.Scene {
   create(): void {
     // Портрет: камера приближена, панель и кнопки остаются центрированными.
     fitUiCamera(this);
+    track('pause_opened', { ...this.runParams() });
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);
@@ -81,13 +83,23 @@ export class PauseOverlayScene extends Phaser.Scene {
 
   /** Снять паузу с геймплея и закрыть оверлей. */
   private resumeGame(): void {
+    track('pause_resumed', { ...this.runParams() });
     this.scene.resume(GAMEPLAY_SCENE);
     this.scene.stop();
   }
 
   /** Выйти из игры: остановить геймплей и открыть главное меню. */
   private goToMenu(): void {
+    // scene.stop геймплея завершит попытку (Match3Scene отправит game_over).
     this.scene.stop(GAMEPLAY_SCENE);
+    track('quit_to_menu', { source: 'pause', ...this.runParams() });
     this.scene.start('MenuScene');
+  }
+
+  /** Параметры текущей попытки из registry: уровень и признак обучения. */
+  private runParams(): { level: number; is_tutorial: boolean } {
+    const level = (this.registry.get('level') as number | undefined) ?? -1;
+    const isTutorial = typeof this.registry.get('tutorialStage') === 'number';
+    return { level, is_tutorial: isTutorial };
   }
 }

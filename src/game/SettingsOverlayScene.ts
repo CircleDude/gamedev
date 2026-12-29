@@ -12,6 +12,7 @@ import { loadSettings, saveSettings } from './storage';
 import { SNOW_ENABLED_KEY } from './snow';
 import { GAME_VERSION, BUILD_DATE, formatBuildDate } from './version';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { track } from './analytics';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -56,6 +57,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
   create(): void {
     // Портрет: камера приближена — панель сужаем, чтобы влезла по ширине экрана.
     fitUiCamera(this);
+    track('settings_opened');
     const cx = GAME_WIDTH / 2;
     const cy = GAME_HEIGHT / 2;
     const view = visibleWorldBounds(this);
@@ -129,6 +131,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
       // Мгновенно применяем ко всем экранам (через общий registry) и сохраняем.
       this.registry.set(SNOW_ENABLED_KEY, enabled);
       saveSettings({ version: 1, snow: enabled });
+      track('setting_changed', { setting: 'snow', value: enabled });
       drawCheck();
     });
   }
