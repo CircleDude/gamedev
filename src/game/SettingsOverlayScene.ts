@@ -1,13 +1,15 @@
 /**
- * Оверлей-заглушка настроек — запускается через scene.launch() поверх MenuScene.
- * Заголовок + неактивные строки-плейсхолдеры («скоро») с заделом под громкость
- * звука (тип Settings уже зафиксирован в storage.ts). Функциональных настроек нет.
- * Внизу панели — версия игры и дата сборки.
+ * Оверлей настроек — запускается через scene.launch() поверх MenuScene.
+ * Заголовок и одна функциональная настройка: чекбокс «Снег» (включён по умолчанию).
+ * Переключение применяется мгновенно (флаг кладётся в общий registry) и
+ * сохраняется в storage. Внизу панели — версия игры и дата сборки.
  * Закрытие: клик по подложке, ✕ или Esc → scene.stop().
  */
 
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
+import { loadSettings, saveSettings } from './storage';
+import { SNOW_ENABLED_KEY } from './snow';
 import { GAME_VERSION, BUILD_DATE, formatBuildDate } from './version';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
 
@@ -15,31 +17,26 @@ const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
 
 const PANEL_WIDTH = 520;
-const PANEL_HEIGHT = 280;
+const PANEL_HEIGHT = 220;
 const PANEL_BG_COLOR = 0x1e293b; // slate-800, как у MenuButton
 const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
 // Отступ панели от краёв экрана: в портрете панель сужается, чтобы влезла целиком.
 const PANEL_SIDE_MARGIN = 24;
 
 const TITLE_TEXT = 'Настройки';
-const TITLE_OFFSET_Y = -80;
+const TITLE_OFFSET_Y = -70;
 
 const ROW_OFFSET_Y = 0;
 const ROW_LABEL_COLOR = '#e2e8f0';
-const SOON_COLOR = '#94a3b8';
-const SOON_TEXT = 'скоро';
-
-// Раскладка строки: подпись слева, «скоро» справа, ползунок — между ними.
 const ROW_PADDING_X = 28; // отступ содержимого от края панели
-const LABEL_GAP = 24; // зазор между подписью и ползунком
-const SOON_GAP = 20; // зазор между ползунком и надписью «скоро»
 
-// Плейсхолдер-слайдер: линия + ручка, полупрозрачные (неинтерактивные).
-const SLIDER_KNOB_RADIUS = 8;
-const SLIDER_KNOB_POSITION = 0.6; // положение ручки вдоль линии (0..1)
-const SLIDER_COLOR = 0x475569;
-const SLIDER_KNOB_COLOR = 0x94a3b8;
-const SLIDER_ALPHA = 0.5;
+// Чекбокс «Снег»: подпись слева, квадрат с галочкой справа.
+const SNOW_LABEL = 'Снег';
+const CHECKBOX_SIZE = 28;
+const CHECKBOX_FILL_COLOR = 0x0f172a; // slate-900 — как фон игры
+const CHECKBOX_STROKE_COLOR = 0x38bdf8; // sky-400
+const CHECKBOX_CHECK_COLOR = 0x38bdf8; // цвет галочки
+const CHECKBOX_CHECK_THICKNESS = 4;
 
 const CLOSE_TEXT = '✕';
 const CLOSE_OFFSET_X = 24;
@@ -83,50 +80,57 @@ export class SettingsOverlayScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5);
 
-    this.createSoundRow(cx, cy + ROW_OFFSET_Y, panelWidth);
+    this.createSnowRow(cx, cy + ROW_OFFSET_Y, panelWidth);
     this.createCloseButton(cx, cy, panelWidth);
     this.createVersionLabel(cx, cy);
 
     this.input.keyboard?.on('keydown-ESC', () => this.closeOverlay());
   }
 
-  /** Строка «Громкость звука» с неактивным слайдером-заглушкой и пометкой «скоро». */
-  private createSoundRow(cx: number, cy: number, panelWidth: number): void {
+  /** Строка «Снег»: подпись слева и чекбокс справа. */
+  private createSnowRow(cx: number, cy: number, panelWidth: number): void {
     const innerLeft = cx - panelWidth / 2 + ROW_PADDING_X;
     const innerRight = cx + panelWidth / 2 - ROW_PADDING_X;
 
-    const label = this.add
-      .text(innerLeft, cy, 'Громкость звука', {
+    this.add
+      .text(innerLeft, cy, SNOW_LABEL, {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '18px',
         color: ROW_LABEL_COLOR,
       })
       .setOrigin(0, 0.5);
 
-    const soon = this.add
-      .text(innerRight, cy, SOON_TEXT, {
-        fontFamily: 'system-ui, sans-serif',
-        fontSize: '14px',
-        color: SOON_COLOR,
-      })
-      .setOrigin(1, 0.5);
+    // Текущее значение: из registry (его уже выставил фоновый экран), иначе из storage.
+    let enabled = this.registry.has(SNOW_ENABLED_KEY)
+      ? this.registry.get(SNOW_ENABLED_KEY) !== false
+      : loadSettings().snow;
 
-    // Ползунок занимает свободное место между подписью и пометкой «скоро»,
-    // поэтому не выходит за панель и не наезжает на текст.
-    const sliderLeft = label.x + label.width + LABEL_GAP;
-    const sliderRight = soon.x - soon.width - SOON_GAP;
-    const sliderWidth = Math.max(sliderRight - sliderLeft, 0);
+    const boxCx = innerRight - CHECKBOX_SIZE / 2;
+    const box = this.add
+      .rectangle(boxCx, cy, CHECKBOX_SIZE, CHECKBOX_SIZE, CHECKBOX_FILL_COLOR)
+      .setStrokeStyle(2, CHECKBOX_STROKE_COLOR)
+      .setInteractive({ useHandCursor: true });
 
-    this.add
-      .rectangle(sliderLeft, cy, sliderWidth, 4, SLIDER_COLOR, SLIDER_ALPHA)
-      .setOrigin(0, 0.5);
-    this.add.circle(
-      sliderLeft + sliderWidth * SLIDER_KNOB_POSITION,
-      cy,
-      SLIDER_KNOB_RADIUS,
-      SLIDER_KNOB_COLOR,
-      SLIDER_ALPHA,
-    );
+    const check = this.add.graphics();
+    const drawCheck = (): void => {
+      check.clear();
+      if (!enabled) return;
+      check.lineStyle(CHECKBOX_CHECK_THICKNESS, CHECKBOX_CHECK_COLOR, 1);
+      check.beginPath();
+      check.moveTo(boxCx - CHECKBOX_SIZE * 0.28, cy);
+      check.lineTo(boxCx - CHECKBOX_SIZE * 0.05, cy + CHECKBOX_SIZE * 0.22);
+      check.lineTo(boxCx + CHECKBOX_SIZE * 0.3, cy - CHECKBOX_SIZE * 0.26);
+      check.strokePath();
+    };
+    drawCheck();
+
+    box.on('pointerup', () => {
+      enabled = !enabled;
+      // Мгновенно применяем ко всем экранам (через общий registry) и сохраняем.
+      this.registry.set(SNOW_ENABLED_KEY, enabled);
+      saveSettings({ version: 1, snow: enabled });
+      drawCheck();
+    });
   }
 
   /** Версия и дата сборки внизу панели — чтобы по скриншоту было видно, какой билд у игрока. */

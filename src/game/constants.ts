@@ -209,5 +209,21 @@ export const CONFETTI_COLORS = [0xef4444, 0x22c55e, 0x3b82f6, 0xf59e0b, 0xa855f7
 export const CONFETTI_GRAVITY_Y = 900; // px/s² — падение конфети вниз
 export const CONFETTI_DELAY_MS = 900; // мс — пауза перед экраном «Уровень пройден»
 
+// --- Снег на фоне (меню, выбор уровней, геймплей) ---
+// Снежинки — простые белые кружки: падают вниз и одновременно покачиваются по
+// горизонтали по синусоиде. Включение/выключение — чекбокс «Снег» в настройках.
+export const SNOW_COUNT = 70; // число снежинок на экране
+export const SNOW_MIN_RADIUS = 1.5; // px — радиус самой мелкой снежинки
+export const SNOW_MAX_RADIUS = 3.5; // px — радиус самой крупной снежинки
+export const SNOW_COLOR = 0xffffff; // цвет снежинки
+export const SNOW_MIN_ALPHA = 0.35; // прозрачность мелких снежинок (дальний план)
+export const SNOW_MAX_ALPHA = 0.9; // прозрачность крупных снежинок (ближний план)
+export const SNOW_FALL_SPEED_MIN = 30; // px/s — минимальная скорость падения
+export const SNOW_FALL_SPEED_MAX = 90; // px/s — максимальная скорость падения
+export const SNOW_DRIFT_AMPLITUDE_MIN = 6; // px — минимальная амплитуда покачивания
+export const SNOW_DRIFT_AMPLITUDE_MAX = 22; // px — максимальная амплитуда покачивания
+export const SNOW_DRIFT_SPEED_MIN = 0.5; // рад/с — минимальная скорость покачивания
+export const SNOW_DRIFT_SPEED_MAX = 1.6; // рад/с — максимальная скорость покачивания
+
 // Типы уровней (ControlZone, HoopConfig, WallConfig, LevelConfig) и массив LEVELS
 // живут в levels.ts — здесь только числовые параметры физики и геометрии.

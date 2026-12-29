@@ -9,6 +9,7 @@ import { MenuButton } from './ui/MenuButton';
 import { initBallSkinRegistry } from './ballSkins';
 import { loadProgress } from './storage';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
+import { createSnow } from './snow';
 import { fitUiCamera } from './viewport';
 
 const TITLE_TEXT = 'Игра';
@@ -32,6 +33,9 @@ export class MenuScene extends Phaser.Scene {
     // Мир центрируется в окне браузера. В портрете камера приближается, чтобы
     // кнопки меню были крупными и удобными для пальца.
     fitUiCamera(this);
+
+    // Падающий снег на фоне (включается/выключается настройкой «Снег»).
+    createSnow(this);
 
     // Скин из storage кладётся в registry (см. initBallSkinRegistry).
     initBallSkinRegistry(this.registry);

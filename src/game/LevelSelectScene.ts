@@ -25,6 +25,7 @@ import {
 import { LEVEL_NODES, type LevelNode } from './levels';
 import { drawBallLink, snakePositions, snakeVerticalPositions, type SnakePoint } from './levelSnake';
 import { loadProgress, setLastLevel } from './storage';
+import { createSnow } from './snow';
 import { fitUiCamera, isPortrait, visibleWorldBounds } from './viewport';
 
 const TITLE_TEXT = 'Выбор уровня';
@@ -72,6 +73,10 @@ export class LevelSelectScene extends Phaser.Scene {
     // Мир центрируется в окне браузера. В портрете камера приближается, чтобы
     // шары уровней и кнопка «Назад» были крупными и удобными для пальца.
     fitUiCamera(this);
+
+    // Падающий снег на фоне (включается/выключается настройкой «Снег»).
+    createSnow(this);
+
     const portrait = isPortrait(this);
 
     const progress = loadProgress();

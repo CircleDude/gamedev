@@ -71,6 +71,7 @@ import {
 import { LEVELS, TUTORIAL_STAGES, type HoopConfig, type TutorialStageConfig } from './levels';
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
 import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel } from './storage';
+import { createSnow } from './snow';
 import { fitWorldCamera, visibleWorldBounds } from './viewport';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
@@ -315,6 +316,9 @@ export class Match3Scene extends Phaser.Scene {
     // Мир центрируется в окне браузера (холст занимает всё окно). В портрете
     // камера приближается, чтобы стакан занимал почти всю ширину экрана.
     fitWorldCamera(this, MATCH3_PORTRAIT_VIEW_WIDTH);
+
+    // Падающий снег на фоне — за игровым полем (низкий depth, см. snow.ts).
+    createSnow(this);
 
     // Сцена может перезапускаться — сбрасываем состояние.
     this.phase = 'basketball';

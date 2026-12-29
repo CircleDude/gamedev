@@ -23,7 +23,8 @@ export interface ProgressData {
 
 export interface SettingsData {
   version: 1;
-  sound: { master: number };
+  /** Включён ли падающий снег на фоне. По умолчанию — включён. */
+  snow: boolean;
 }
 
 const DEFAULT_PROGRESS: ProgressData = {
@@ -34,7 +35,7 @@ const DEFAULT_PROGRESS: ProgressData = {
   stars: [],
   tutorialDone: false,
 };
-const DEFAULT_SETTINGS: SettingsData = { version: 1, sound: { master: 1 } };
+const DEFAULT_SETTINGS: SettingsData = { version: 1, snow: true };
 
 /** Читает прогресс; отсутствует или битый JSON → дефолт. version 1 мигрирует в 2 (звёзды обнуляются). */
 export function loadProgress(): ProgressData {
@@ -138,22 +139,23 @@ export function saveSkinId(id: string): void {
   }
 }
 
-/** Заготовка под будущее: читает настройки; нет данных или сбой → дефолт. */
+/** Читает настройки (флаг снега); нет данных или сбой → дефолт (снег включён). */
 export function loadSettings(): SettingsData {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS, sound: { ...DEFAULT_SETTINGS.sound } };
+    if (!raw) return { ...DEFAULT_SETTINGS };
     const data = JSON.parse(raw) as Partial<SettingsData>;
-    if (data.version !== 1 || typeof data.sound?.master !== 'number') {
-      return { ...DEFAULT_SETTINGS, sound: { ...DEFAULT_SETTINGS.sound } };
+    // Старые сохранения (без флага snow) не проходят проверку → дефолт со снегом.
+    if (data.version !== 1 || typeof data.snow !== 'boolean') {
+      return { ...DEFAULT_SETTINGS };
     }
-    return { version: 1, sound: { master: data.sound.master } };
+    return { version: 1, snow: data.snow };
   } catch {
-    return { ...DEFAULT_SETTINGS, sound: { ...DEFAULT_SETTINGS.sound } };
+    return { ...DEFAULT_SETTINGS };
   }
 }
 
-/** Заготовка под будущее: сохраняет настройки; сбой хранилища молча игнорируется. */
+/** Сохраняет настройки; сбой хранилища молча игнорируется. */
 export function saveSettings(settings: SettingsData): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));

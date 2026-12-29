@@ -16,8 +16,8 @@
 | Уровни | [`levels.ts`](../../src/game/levels.ts) | Декларативное описание уровней (каркас под будущие уровни) |
 | Физика | [`matterStep.ts`](../../src/game/matterStep.ts) | Ручной шаг Matter (авто-апдейт отключён) |
 | Настройки | [`constants.ts`](../../src/game/constants.ts) | Все игровые параметры (числа) |
-| Данные | [`storage.ts`](../../src/game/storage.ts) | Прогресс и скин в `localStorage` |
-| Служебное | [`version.ts`](../../src/game/version.ts), [`analytics.ts`](../../src/game/analytics.ts), [`ballSkins.ts`](../../src/game/ballSkins.ts), [`Star.ts`](../../src/game/Star.ts), [`levelSnake.ts`](../../src/game/levelSnake.ts), [`ui/MenuButton.ts`](../../src/game/ui/MenuButton.ts) | Версия, телеметрия, генерация текстур, раскладка шаров уровней, UI-компоненты |
+| Данные | [`storage.ts`](../../src/game/storage.ts) | Прогресс, скин и настройки (флаг снега) в `localStorage` |
+| Служебное | [`version.ts`](../../src/game/version.ts), [`analytics.ts`](../../src/game/analytics.ts), [`ballSkins.ts`](../../src/game/ballSkins.ts), [`Star.ts`](../../src/game/Star.ts), [`levelSnake.ts`](../../src/game/levelSnake.ts), [`snow.ts`](../../src/game/snow.ts), [`ui/MenuButton.ts`](../../src/game/ui/MenuButton.ts) | Версия, телеметрия, генерация текстур, раскладка шаров уровней, снег на фоне, UI-компоненты |
 | Вьюпорт | [`viewport.ts`](../../src/game/viewport.ts) | Адаптация фиксированного мира 960×640 под окно: рендер холста в физическом разрешении экрана (devicePixelRatio), масштаб/центрирование камеры, видимая область мира (зона управления — всё окно) |
 
 ## Сцены (порядок в [`config.ts`](../../src/game/config.ts))
@@ -52,6 +52,7 @@ flowchart TB
 
 - **Игровой мир и состояние матча** — в сцене (`Match3Scene`): цветные мячи, связи/матчи, очередь возврата мячей.
 - **Прогресс между запусками** — [`storage.ts`](../../src/game/storage.ts) (открытые/пройденные уровни, скин).
+- **Настройки игрока (снег)** — [`storage.ts`](../../src/game/storage.ts); флаг дублируется в общем `registry` (ключ `snowEnabled`), чтобы все экраны реагировали на переключение мгновенно.
 - **Параметры баланса** — [`constants.ts`](../../src/game/constants.ts), только данные, без логики.
 - **Версия сборки** — [`version.ts`](../../src/game/version.ts) (из `package.json` через Vite `define`).
 
