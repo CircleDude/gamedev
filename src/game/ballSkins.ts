@@ -70,14 +70,16 @@ export const BALL_SKINS: BallSkin[] = [
   },
 ];
 
-const DEFAULT_SKIN_ID = BALL_SKINS[0].id;
+/** Скин по умолчанию — «Конфета»; применяется, пока игрок не выбрал другой. */
+const DEFAULT_SKIN = BALL_SKINS.find((skin) => skin.id === 'candy') ?? BALL_SKINS[0];
+const DEFAULT_SKIN_ID = DEFAULT_SKIN.id;
 const TEX_SIZE = 56; // запас вокруг мяча (радиус 18), чтобы поворот не срезал края
 const CENTER = TEX_SIZE / 2;
 const R = BALL_RADIUS;
 
-/** Возвращает скин по id; неизвестный/пустой id → первый скин. */
+/** Возвращает скин по id; неизвестный/пустой id → скин по умолчанию. */
 export function getBallSkin(id: string | null | undefined): BallSkin {
-  return BALL_SKINS.find((skin) => skin.id === id) ?? BALL_SKINS[0];
+  return BALL_SKINS.find((skin) => skin.id === id) ?? DEFAULT_SKIN;
 }
 
 /** Следующий скин по кругу — для переключения одной клавишей. */
@@ -159,16 +161,30 @@ function drawSoccer(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
 const SNOWMAN_EYE_COLOR = 0x1e293b;
 const SNOWMAN_CARROT_COLOR = 0xf97316;
 
-/** Новогодняя конфета: диагональные полосы-«леденец» по светлой основе. */
+/** Новогодняя конфета: волнистые диагональные полосы-«леденец» по светлой основе. */
 function drawCandy(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
-  const stripe = 7; // ширина полосы, px
+  const stripe = 4; // толщина красной волнистой полосы, px
+  const step = 9; // шаг между полосами; чем меньше — тем тоньше светлые промежутки, px
   const span = R * 2.4; // с запасом за края круга — стыки полос уходят под клип
+  const waveAmplitude = 2.5; // амплитуда волны, px
+  const waveLength = 18; // длина волны, px
   ctx.save();
   ctx.translate(CENTER, CENTER);
   ctx.rotate(-Math.PI / 4);
-  ctx.fillStyle = css(skin.seams);
-  for (let x = -span; x < span; x += stripe * 2) {
-    ctx.fillRect(x, -span, stripe, span * 2);
+  ctx.strokeStyle = css(skin.seams);
+  ctx.lineWidth = stripe;
+  ctx.lineCap = 'round';
+  for (let x = -span; x < span; x += step) {
+    ctx.beginPath();
+    for (let y = -span; y <= span; y += 2) {
+      const px = x + Math.sin((y / waveLength) * Math.PI * 2) * waveAmplitude;
+      if (y === -span) {
+        ctx.moveTo(px, y);
+      } else {
+        ctx.lineTo(px, y);
+      }
+    }
+    ctx.stroke();
   }
   ctx.restore();
 }
