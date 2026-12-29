@@ -8,7 +8,7 @@ import { loadSkinId } from './storage';
  * поэтому добавление нового скина = один объект в BALL_SKINS.
  */
 
-export type BallPattern = 'basketball' | 'soccer' | 'tennis' | 'beach' | 'eight';
+export type BallPattern = 'basketball' | 'soccer' | 'candy' | 'ornament' | 'beach' | 'eight';
 
 export interface BallSkin {
   id: string;
@@ -37,12 +37,20 @@ export const BALL_SKINS: BallSkin[] = [
     pattern: 'soccer',
   },
   {
-    id: 'tennis',
-    name: 'Теннисный',
-    base: 0xd9f99d,
-    edge: 0x4d7c0f,
-    seams: 0x365314,
-    pattern: 'tennis',
+    id: 'candy',
+    name: 'Конфета',
+    base: 0xfff1f2,
+    edge: 0x9f1239,
+    seams: 0xdc2626,
+    pattern: 'candy',
+  },
+  {
+    id: 'ornament',
+    name: 'Снеговик',
+    base: 0x1d4ed8,
+    edge: 0x1e3a8a,
+    seams: 0xf8fafc,
+    pattern: 'ornament',
   },
   {
     id: 'beach',
@@ -147,15 +155,47 @@ function drawSoccer(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
   }
 }
 
-function drawTennis(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
-  ctx.strokeStyle = css(skin.seams);
-  ctx.lineWidth = 3;
+/** Детали снеговика на ёлочной игрушке: глаза и морковка-нос. */
+const SNOWMAN_EYE_COLOR = 0x1e293b;
+const SNOWMAN_CARROT_COLOR = 0xf97316;
+
+/** Новогодняя конфета: диагональные полосы-«леденец» по светлой основе. */
+function drawCandy(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
+  const stripe = 7; // ширина полосы, px
+  const span = R * 2.4; // с запасом за края круга — стыки полос уходят под клип
+  ctx.save();
+  ctx.translate(CENTER, CENTER);
+  ctx.rotate(-Math.PI / 4);
+  ctx.fillStyle = css(skin.seams);
+  for (let x = -span; x < span; x += stripe * 2) {
+    ctx.fillRect(x, -span, stripe, span * 2);
+  }
+  ctx.restore();
+}
+
+/** Ёлочная игрушка со снеговиком: снеговик (туловище, голова, глаза, нос). */
+function drawOrnament(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
+  ctx.fillStyle = css(skin.seams); // белый снег
   ctx.beginPath();
-  ctx.arc(CENTER - R * 1.6, CENTER, R * 1.75, -0.5, 0.5);
-  ctx.stroke();
+  ctx.arc(CENTER, CENTER + 4.5, 8.5, 0, Math.PI * 2); // туловище
+  ctx.fill();
   ctx.beginPath();
-  ctx.arc(CENTER + R * 1.6, CENTER, R * 1.75, Math.PI - 0.5, Math.PI + 0.5);
-  ctx.stroke();
+  ctx.arc(CENTER, CENTER - 4, 5.5, 0, Math.PI * 2); // голова
+  ctx.fill();
+
+  ctx.fillStyle = css(SNOWMAN_EYE_COLOR);
+  ctx.beginPath();
+  ctx.arc(CENTER - 2, CENTER - 5, 1, 0, Math.PI * 2);
+  ctx.arc(CENTER + 2, CENTER - 5, 1, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = css(SNOWMAN_CARROT_COLOR);
+  ctx.beginPath();
+  ctx.moveTo(CENTER + 1, CENTER - 3.5);
+  ctx.lineTo(CENTER + 7, CENTER - 3);
+  ctx.lineTo(CENTER + 1, CENTER - 2.5);
+  ctx.closePath();
+  ctx.fill();
 }
 
 function drawBeach(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
@@ -190,8 +230,11 @@ function drawPattern(ctx: CanvasRenderingContext2D, skin: BallSkin): void {
     case 'soccer':
       drawSoccer(ctx, skin);
       break;
-    case 'tennis':
-      drawTennis(ctx, skin);
+    case 'candy':
+      drawCandy(ctx, skin);
+      break;
+    case 'ornament':
+      drawOrnament(ctx, skin);
       break;
     case 'beach':
       drawBeach(ctx, skin);
