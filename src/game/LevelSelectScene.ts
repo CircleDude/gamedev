@@ -26,8 +26,8 @@ import { LEVEL_NODES, type LevelNode } from './levels';
 import { drawBallLink, snakePositions, snakeVerticalPositions, type SnakePoint } from './levelSnake';
 import { loadProgress, setLastLevel } from './storage';
 import { fitUiCamera, isPortrait, visibleWorldBounds } from './viewport';
+import { t } from './i18n';
 
-const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
 const BACK_BUTTON_Y = 560;
 const BACK_BUTTON_WIDTH = 220;
@@ -79,7 +79,7 @@ export class LevelSelectScene extends Phaser.Scene {
     const layout = portrait ? this.portraitLayout() : this.landscapeLayout();
 
     this.add
-      .text(GAME_WIDTH / 2, layout.titleY, TITLE_TEXT, {
+      .text(GAME_WIDTH / 2, layout.titleY, t('levels.title'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '34px',
         fontStyle: 'bold',
@@ -94,7 +94,7 @@ export class LevelSelectScene extends Phaser.Scene {
     this.highlightCurrent(states, layout.positions);
 
     new MenuButton(this, GAME_WIDTH / 2, layout.backY, {
-      label: 'Назад',
+      label: t('levels.back'),
       width: BACK_BUTTON_WIDTH,
       height: 56,
       withPhysics: false,

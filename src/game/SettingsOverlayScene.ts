@@ -10,6 +10,7 @@ import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { GAME_VERSION, BUILD_DATE, formatBuildDate } from './version';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { t } from './i18n';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -21,13 +22,11 @@ const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
 // Отступ панели от краёв экрана: в портрете панель сужается, чтобы влезла целиком.
 const PANEL_SIDE_MARGIN = 24;
 
-const TITLE_TEXT = 'Настройки';
 const TITLE_OFFSET_Y = -80;
 
 const ROW_OFFSET_Y = 0;
 const ROW_LABEL_COLOR = '#e2e8f0';
 const SOON_COLOR = '#94a3b8';
-const SOON_TEXT = 'скоро';
 
 // Раскладка строки: подпись слева, «скоро» справа, ползунок — между ними.
 const ROW_PADDING_X = 28; // отступ содержимого от края панели
@@ -49,7 +48,6 @@ const CLOSE_OFFSET_Y = 24;
 const VERSION_OFFSET_Y = PANEL_HEIGHT / 2 - 24;
 const VERSION_FONT_SIZE = '13px';
 const VERSION_COLOR = '#64748b'; // slate-500 — не отвлекает от настроек
-const VERSION_SEPARATOR = ' · ';
 
 export class SettingsOverlayScene extends Phaser.Scene {
   constructor() {
@@ -75,7 +73,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
       .setInteractive();
 
     this.add
-      .text(cx, cy + TITLE_OFFSET_Y, TITLE_TEXT, {
+      .text(cx, cy + TITLE_OFFSET_Y, t('settings.title'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '30px',
         fontStyle: 'bold',
@@ -96,7 +94,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
     const innerRight = cx + panelWidth / 2 - ROW_PADDING_X;
 
     const label = this.add
-      .text(innerLeft, cy, 'Громкость звука', {
+      .text(innerLeft, cy, t('settings.sound'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '18px',
         color: ROW_LABEL_COLOR,
@@ -104,7 +102,7 @@ export class SettingsOverlayScene extends Phaser.Scene {
       .setOrigin(0, 0.5);
 
     const soon = this.add
-      .text(innerRight, cy, SOON_TEXT, {
+      .text(innerRight, cy, t('settings.soon'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '14px',
         color: SOON_COLOR,
@@ -131,7 +129,10 @@ export class SettingsOverlayScene extends Phaser.Scene {
 
   /** Версия и дата сборки внизу панели — чтобы по скриншоту было видно, какой билд у игрока. */
   private createVersionLabel(cx: number, cy: number): void {
-    const label = `Версия ${GAME_VERSION}${VERSION_SEPARATOR}сборка ${formatBuildDate(BUILD_DATE)}`;
+    const label = t('settings.version', {
+      v: GAME_VERSION,
+      d: formatBuildDate(BUILD_DATE),
+    });
     this.add
       .text(cx, cy + VERSION_OFFSET_Y, label, {
         fontFamily: 'system-ui, sans-serif',

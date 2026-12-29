@@ -11,6 +11,7 @@ import { BALL_SKINS, ensureBallTexture } from './ballSkins';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { saveSkinId } from './storage';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { t } from './i18n';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -22,7 +23,6 @@ const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
 // Отступ панели от краёв экрана: в портрете панель сужается, чтобы влезла целиком.
 const PANEL_SIDE_MARGIN = 24;
 
-const TITLE_TEXT = 'Скины';
 const TITLE_OFFSET_Y = -100;
 
 const PREVIEW_SPACING = 116;
@@ -71,7 +71,7 @@ export class SkinOverlayScene extends Phaser.Scene {
       .setInteractive();
 
     this.add
-      .text(cx, cy + TITLE_OFFSET_Y, TITLE_TEXT, {
+      .text(cx, cy + TITLE_OFFSET_Y, t('skins.title'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '30px',
         fontStyle: 'bold',
@@ -115,7 +115,7 @@ export class SkinOverlayScene extends Phaser.Scene {
         .on('pointerup', () => this.selectSkin(skin.id));
 
       this.add
-        .text(x, y + NAME_OFFSET_Y, skin.name, {
+        .text(x, y + NAME_OFFSET_Y, t(`skins.${skin.id}`), {
           fontFamily: 'system-ui, sans-serif',
           fontSize: `${nameFontSize}px`,
           color: '#e2e8f0',

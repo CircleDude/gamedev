@@ -12,7 +12,6 @@ export type BallPattern = 'basketball' | 'soccer' | 'tennis' | 'beach' | 'eight'
 
 export interface BallSkin {
   id: string;
-  name: string;
   base: number; // основной цвет
   edge: number; // цвет контура
   seams: number; // цвет швов/узора
@@ -22,7 +21,6 @@ export interface BallSkin {
 export const BALL_SKINS: BallSkin[] = [
   {
     id: 'classic',
-    name: 'Баскетбольный',
     base: 0xf97316,
     edge: 0x9a3412,
     seams: 0x7c2d12,
@@ -30,7 +28,6 @@ export const BALL_SKINS: BallSkin[] = [
   },
   {
     id: 'soccer',
-    name: 'Футбольный',
     base: 0xf8fafc,
     edge: 0x334155,
     seams: 0x1e293b,
@@ -38,7 +35,6 @@ export const BALL_SKINS: BallSkin[] = [
   },
   {
     id: 'tennis',
-    name: 'Теннисный',
     base: 0xd9f99d,
     edge: 0x4d7c0f,
     seams: 0x365314,
@@ -46,7 +42,6 @@ export const BALL_SKINS: BallSkin[] = [
   },
   {
     id: 'beach',
-    name: 'Пляжный',
     base: 0xf87171,
     edge: 0x7f1d1d,
     seams: 0x38bdf8,
@@ -54,7 +49,6 @@ export const BALL_SKINS: BallSkin[] = [
   },
   {
     id: 'eight',
-    name: 'Восьмёрка',
     base: 0x1e293b,
     edge: 0x020617,
     seams: 0xf8fafc,

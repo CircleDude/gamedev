@@ -72,6 +72,8 @@ import { LEVELS, TUTORIAL_STAGES, type HoopConfig, type TutorialStageConfig } fr
 import { disableMatterAutoUpdate, setRestingThresh, stepMatterWorld } from './matterStep';
 import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel } from './storage';
 import { fitWorldCamera, visibleWorldBounds } from './viewport';
+import { t } from './i18n';
+import { showFullscreenAdv, startGameplay, stopGameplay } from './yandexSdk';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
 const MATCH3_HOOP: HoopConfig = {
@@ -89,7 +91,6 @@ const MATCH3_RANDOM_COLUMNS = 6;
 const MATCH3_SPAWN_GAP = 4;
 
 /** Экранная кнопка паузы — нужна на телефоне, где нет клавиш Esc/P. */
-const PAUSE_BUTTON_LABEL = 'Пауза';
 const PAUSE_BUTTON_WIDTH = 108;
 const PAUSE_BUTTON_HEIGHT = 44;
 const PAUSE_BUTTON_MARGIN = 16;
@@ -399,6 +400,13 @@ export class Match3Scene extends Phaser.Scene {
     this.createHint();
     this.createPauseButton();
     this.setupInput();
+
+    // Разметка геймплея для площадки (GameplayAPI): старт при входе в игру и
+    // возобновлении, стоп при паузе и выходе. Переходы сцен при этом не меняются.
+    startGameplay();
+    this.events.on(Phaser.Scenes.Events.PAUSE, () => stopGameplay());
+    this.events.on(Phaser.Scenes.Events.RESUME, () => startGameplay());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => stopGameplay());
   }
 
   update(_time: number, delta: number): void {
@@ -1081,7 +1089,17 @@ export class Match3Scene extends Phaser.Scene {
     if (this.tutorialStage === null) {
       markLevelCompleted(this.levelIndex);
     }
-    this.time.delayedCall(CONFETTI_DELAY_MS, () => this.showWinOverlay());
+    this.time.delayedCall(CONFETTI_DELAY_MS, () => this.finishLevel());
+  }
+
+  /**
+   * Логическая пауза после победы: останавливаем разметку геймплея и показываем
+   * полноэкранную рекламу, затем — экран завершения. Без площадки (SDK недоступен)
+   * реклама мгновенно «закрывается», и экран показывается сразу.
+   */
+  private finishLevel(): void {
+    stopGameplay();
+    void showFullscreenAdv().then(() => this.showWinOverlay());
   }
 
   /** Разноцветное конфети, вылетающее из корзины. */
@@ -1138,7 +1156,7 @@ export class Match3Scene extends Phaser.Scene {
 
     if (content.showMenu) {
       const menu = new MenuButton(this, cx, cy + 86, {
-        label: 'В меню',
+        label: t('win.menu'),
         width: 280,
         height: 56,
         withPhysics: false,
@@ -1158,28 +1176,28 @@ export class Match3Scene extends Phaser.Scene {
       const isLastStage = this.tutorialStage >= TUTORIAL_STAGES.length - 1;
       if (isLastStage) {
         return {
-          title: 'Обучение пройдено!',
-          primary: { label: 'К уровню 1', action: () => this.goToLevel1() },
+          title: t('win.tutorialDone'),
+          primary: { label: t('win.toLevel1'), action: () => this.goToLevel1() },
           showMenu: true,
         };
       }
       return {
-        title: 'Отлично!',
-        primary: { label: 'Дальше', action: () => this.nextTutorialStage() },
+        title: t('win.great'),
+        primary: { label: t('win.next'), action: () => this.nextTutorialStage() },
         showMenu: true,
       };
     }
     const hasNext = this.levelIndex + 1 < LEVELS.length;
     if (hasNext) {
       return {
-        title: `Уровень ${this.levelIndex + 1} пройден!`,
-        primary: { label: 'Следующий', action: () => this.goToNextLevel() },
+        title: t('win.levelDone', { n: this.levelIndex + 1 }),
+        primary: { label: t('win.nextLevel'), action: () => this.goToNextLevel() },
         showMenu: true,
       };
     }
     return {
-      title: 'Все уровни пройдены!',
-      primary: { label: 'В меню', action: () => this.scene.start('MenuScene') },
+      title: t('win.allDone'),
+      primary: { label: t('win.menu'), action: () => this.scene.start('MenuScene') },
       showMenu: false,
     };
   }
@@ -1212,10 +1230,10 @@ export class Match3Scene extends Phaser.Scene {
   private createHint(): void {
     const text =
       this.tutorialStage === 0
-        ? 'Обучение: бросайте только красные мячи — соберите 3 одного цвета'
+        ? t('hud.hint.tutorialRed')
         : this.tutorialStage !== null
-          ? 'Обучение: соберите 3 мяча одного цвета'
-          : 'Пробел, тап или свайп вниз — сбросить мяч · Esc, P или «Пауза» — пауза';
+          ? t('hud.hint.tutorial')
+          : t('hud.hint.default');
     this.hintText = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - HINT_BOTTOM_MARGIN, text, {
         fontFamily: 'system-ui, sans-serif',
@@ -1244,7 +1262,7 @@ export class Match3Scene extends Phaser.Scene {
    */
   private createPauseButton(): void {
     this.pauseButton = new MenuButton(this, 0, 0, {
-      label: PAUSE_BUTTON_LABEL,
+      label: t('hud.pause'),
       width: PAUSE_BUTTON_WIDTH,
       height: PAUSE_BUTTON_HEIGHT,
       withPhysics: false,

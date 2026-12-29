@@ -9,6 +9,7 @@ import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { MenuButton } from './ui/MenuButton';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
+import { t } from './i18n';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -18,7 +19,6 @@ const PANEL_HEIGHT = 240;
 const PANEL_BG_COLOR = 0x1e293b; // slate-800, как у MenuButton
 const PANEL_STROKE_COLOR = 0x38bdf8; // sky-400
 
-const TITLE_TEXT = 'Пауза';
 const TITLE_OFFSET_Y = -70;
 
 const BUTTON_WIDTH = 260;
@@ -49,7 +49,7 @@ export class PauseOverlayScene extends Phaser.Scene {
       .setStrokeStyle(2, PANEL_STROKE_COLOR);
 
     this.add
-      .text(cx, cy + TITLE_OFFSET_Y, TITLE_TEXT, {
+      .text(cx, cy + TITLE_OFFSET_Y, t('pause.title'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '30px',
         fontStyle: 'bold',
@@ -58,7 +58,7 @@ export class PauseOverlayScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5);
 
     const continueButton = new MenuButton(this, cx, cy + CONTINUE_OFFSET_Y, {
-      label: 'Продолжить',
+      label: t('pause.resume'),
       width: BUTTON_WIDTH,
       height: BUTTON_HEIGHT,
       withPhysics: false,
@@ -67,7 +67,7 @@ export class PauseOverlayScene extends Phaser.Scene {
     continueButton.container.setDepth(1);
 
     const menuButton = new MenuButton(this, cx, cy + MENU_OFFSET_Y, {
-      label: 'Главное меню',
+      label: t('pause.menu'),
       width: BUTTON_WIDTH,
       height: BUTTON_HEIGHT,
       withPhysics: false,

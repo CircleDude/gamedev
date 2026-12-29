@@ -10,8 +10,8 @@ import { initBallSkinRegistry } from './ballSkins';
 import { loadProgress } from './storage';
 import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { fitUiCamera } from './viewport';
+import { t } from './i18n';
 
-const TITLE_TEXT = 'Игра';
 const TITLE_Y = 85;
 const BUTTON_WIDTH = 260;
 const BUTTON_HEIGHT = 56;
@@ -42,7 +42,7 @@ export class MenuScene extends Phaser.Scene {
 
   private createTitle(): void {
     this.add
-      .text(GAME_WIDTH / 2, TITLE_Y, TITLE_TEXT, {
+      .text(GAME_WIDTH / 2, TITLE_Y, t('menu.title'), {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '34px',
         fontStyle: 'bold',
@@ -52,7 +52,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private createButtons(): void {
-    this.addButton(FIRST_BUTTON_Y, 'Играть', () => {
+    this.addButton(FIRST_BUTTON_Y, t('menu.play'), () => {
       // Пока обучение не пройдено — ведём в обучение, иначе — на текущий уровень.
       const progress = loadProgress();
       const tutorialDone = progress.tutorialDone;
@@ -60,14 +60,14 @@ export class MenuScene extends Phaser.Scene {
       this.registry.set('level', tutorialDone ? progress.last : undefined);
       this.scene.start('Match3Scene');
     });
-    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP, 'Уровни', () => {
+    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP, t('menu.levels'), () => {
       this.scene.start('LevelSelectScene');
     });
     // Оверлеи скинов и настроек запускаются поверх меню (scene.launch).
-    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP * 2, 'Скины', () => {
+    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP * 2, t('menu.skins'), () => {
       this.scene.launch('SkinOverlayScene');
     });
-    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP * 3, 'Настройки', () => {
+    this.addButton(FIRST_BUTTON_Y + BUTTON_STEP * 3, t('menu.settings'), () => {
       this.scene.launch('SettingsOverlayScene');
     });
   }
