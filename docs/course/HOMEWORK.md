@@ -86,11 +86,11 @@
 | Пять продуктовых вопросов о игре | ✅ | `Вопросы для метрик.txt`, `docs/ANALYTICS_PLAN.md` §2 | — |
 | Карта событий | ✅ | `docs/ANALYTICS_PLAN.md` §3, `src/game/analytics.ts` | — |
 | Создан счётчик Метрики | ✅ | `index.html` (id 114661714) | — |
-| Настроены цели | 🟡 | `docs/ANALYTICS_PLAN.md` §5 | Создать цели в кабинете Метрики (идентификатор = имя события) |
+| Настроены цели | ✅ | Кабинет Метрики (счётчик 114661714), список — `docs/ANALYTICS_PLAN.md` §5 | — |
 | Единая функция отправки `track()` | ✅ | `src/game/analytics.ts` | — |
 | События основного цикла (`game_start`, `color_phase_started`, `game_over`, `restart`) | ✅ | `src/game/Match3Scene.ts` | — |
 | `run_id` и `game_version` в событиях | ✅ | `src/game/analytics.ts` (`startRun`, `player_id`) | — |
-| Проверена доставка из публичной сборки | ⬜ | — | Проверить после публикации на GitHub Pages |
+| Проверена доставка из публичной сборки | ✅ | Публичная сборка `https://circledude.github.io/gamedev/` (`?_ym_debug=2`), отчёты Метрики | — |
 | Взаимный тест с другими студентами | ⬜ | — | — |
 | `ANALYTICS_PLAN.md` | ✅ | `docs/ANALYTICS_PLAN.md` | — |
 

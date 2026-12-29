@@ -131,3 +131,10 @@ flowchart LR
 - Нет данных ≠ 0% (малая выборка на старте).
 - Воронка показывает «где», но не «почему» — причина ищется отдельно (наблюдение, гипотеза).
 - События доставляются с задержкой; для сверки используем dev-консоль.
+
+## 8. Результаты проверки
+
+- **Локально (dev):** порядок событий совпал с ожидаемым — `session_start → game_start → first_throw → color_phase_started → first_match → level_completed → game_over`, а также `restart`, `menu_opened`, `level_select_opened`, `skin_opened`/`skin_changed`, `settings_opened`/`setting_changed`, `pause_opened`, `quit_to_menu`.
+- **Публичная сборка** (`https://circledude.github.io/gamedev/`, `?_ym_debug=2`): счётчик `114661714` активен (PageView), события и цели доставлены — данные появились в Метрике.
+- **Дата/версия проверки:** 29.12.2026, v0.5.0.
+- **Осталось:** взаимный тест с другими студентами и воронка по реальным игрокам (Этап 6).
