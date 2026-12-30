@@ -12,6 +12,7 @@ import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { saveSkinId } from './storage';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
 import { track } from './analytics';
+import { onRemoteAction, type RemoteAction } from './sber';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -46,6 +47,7 @@ const CLOSE_OFFSET_Y = 24;
 export class SkinOverlayScene extends Phaser.Scene {
   private selectionFrame!: Phaser.GameObjects.Rectangle;
   private previewXs: number[] = [];
+  private selectedIndex = 0;
 
   constructor() {
     super('SkinOverlayScene');
@@ -85,9 +87,12 @@ export class SkinOverlayScene extends Phaser.Scene {
     this.createCloseButton(cx, cy, panelWidth);
 
     this.input.keyboard?.on('keydown-ESC', () => this.closeOverlay());
+    onRemoteAction(this, (action) => this.onRemote(action));
   }
 
   private createSkinPreviews(cx: number, cy: number, panelWidth: number): void {
+    // Сброс: сцена переиспользуется, при повторном открытии список не должен копиться.
+    this.previewXs.length = 0;
     const count = BALL_SKINS.length;
     // В портрете панель уже — сжимаем шаг превью, чтобы крайние рамки влезли.
     const maxSpacing =
@@ -129,11 +134,40 @@ export class SkinOverlayScene extends Phaser.Scene {
     this.selectionFrame = this.add
       .rectangle(0, 0, PREVIEW_FRAME + SELECTION_PADDING, PREVIEW_FRAME + SELECTION_PADDING)
       .setStrokeStyle(3, SELECTION_STROKE_COLOR);
+    this.selectedIndex = selectedIndex;
     this.placeSelectionFrame(selectedIndex);
   }
 
   private placeSelectionFrame(index: number): void {
     this.selectionFrame.setPosition(this.previewXs[index], GAME_HEIGHT / 2 + PREVIEW_Y_OFFSET);
+  }
+
+  /** Навигация пультом: влево/вправо — смена скина, OK — выбрать, Back — закрыть. */
+  private onRemote(action: RemoteAction): void {
+    switch (action) {
+      case 'left':
+        this.moveSelection(-1);
+        break;
+      case 'right':
+        this.moveSelection(1);
+        break;
+      case 'ok':
+        this.selectSkin(BALL_SKINS[this.selectedIndex].id);
+        break;
+      case 'back':
+        this.closeOverlay();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Смещает выделение по кругу и переставляет рамку. */
+  private moveSelection(delta: number): void {
+    const count = BALL_SKINS.length;
+    if (count === 0) return;
+    this.selectedIndex = (this.selectedIndex + delta + count) % count;
+    this.placeSelectionFrame(this.selectedIndex);
   }
 
   /** Выбор скина: сразу в registry (меню и игра подхватят) и в localStorage. */

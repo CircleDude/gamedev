@@ -28,11 +28,15 @@ import { loadProgress, setLastLevel } from './storage';
 import { createSnow } from './snow';
 import { fitUiCamera, isPortrait, visibleWorldBounds } from './viewport';
 import { track } from './analytics';
+import { onRemoteAction, type RemoteAction } from './sber';
 
 const TITLE_TEXT = 'Выбор уровня';
 const TITLE_Y = 64;
 const BACK_BUTTON_Y = 560;
 const BACK_BUTTON_WIDTH = 220;
+// Рамка фокуса пульта вокруг выбранного шара уровня (жёлтая, как у MenuButton).
+const FOCUS_RING_COLOR = 0xfacc15; // yellow-400
+const FOCUS_RING_EXTRA = 10; // насколько рамка шире шара, px
 
 // Портрет: «змейка» идёт снизу вверх плавной вертикальной синусоидой по всей
 // высоте экрана (горизонтальная кривая на узком экране дала бы наложения шаров).
@@ -65,6 +69,10 @@ interface LevelLayout {
 export class LevelSelectScene extends Phaser.Scene {
   /** Радиус шаров: в портрете уменьшается, чтобы шары влезли вдоль «змейки». */
   private ballRadius = LEVEL_BALL_RADIUS;
+  private positions: SnakePoint[] = [];
+  private states: NodeState[] = [];
+  private focusIndex = 0;
+  private focusRing?: Phaser.GameObjects.Arc;
 
   constructor() {
     super('LevelSelectScene');
@@ -110,6 +118,11 @@ export class LevelSelectScene extends Phaser.Scene {
     });
 
     this.input.keyboard?.on('keydown-ESC', () => this.scene.start('MenuScene'));
+
+    // Навигация пультом по шарам уровней (см. setupFocus).
+    this.positions = layout.positions;
+    this.states = states;
+    this.setupFocus();
   }
 
   /** Ландшафт: прежняя горизонтальная синус-кривая во весь мир. */
@@ -250,12 +263,66 @@ export class LevelSelectScene extends Phaser.Scene {
     this.scene.start('Match3Scene');
   }
 
-  /** Пульсирующее кольцо вокруг последнего открытого узла («текущий уровень»). */
-  private highlightCurrent(states: NodeState[], positions: SnakePoint[]): void {
+  /** Ставит фокус на текущий уровень и слушает действия пульта. */
+  private setupFocus(): void {
+    const initial = this.lastUnlockedIndex(this.states);
+    this.focusIndex = initial >= 0 ? initial : 0;
+    const pos = this.positions[this.focusIndex];
+    this.focusRing = this.add
+      .circle(pos.x, pos.y, this.ballRadius + FOCUS_RING_EXTRA, 0x000000, 0)
+      .setStrokeStyle(4, FOCUS_RING_COLOR)
+      .setDepth(3);
+    onRemoteAction(this, (action) => this.onRemote(action));
+  }
+
+  /** Навигация пультом: влево/вправо — смена шара, OK — запуск, Back — в меню. */
+  private onRemote(action: RemoteAction): void {
+    switch (action) {
+      case 'left':
+        this.moveFocus(-1);
+        break;
+      case 'right':
+        this.moveFocus(1);
+        break;
+      case 'ok':
+        this.startNode(LEVEL_NODES[this.focusIndex]);
+        break;
+      case 'back':
+        this.scene.start('MenuScene');
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Двигает фокус к следующему открытому шару; у края «змейки» остаётся на месте. */
+  private moveFocus(delta: number): void {
+    const count = this.states.length;
+    let i = this.focusIndex;
+    for (let step = 0; step < count; step++) {
+      i += delta;
+      if (i < 0 || i >= count) return;
+      if (this.states[i].unlocked) {
+        this.focusIndex = i;
+        const pos = this.positions[i];
+        this.focusRing?.setPosition(pos.x, pos.y);
+        return;
+      }
+    }
+  }
+
+  /** Индекс последнего открытого узла (текущий уровень); -1 — открытых нет. */
+  private lastUnlockedIndex(states: NodeState[]): number {
     let current = -1;
     for (let i = 0; i < states.length; i++) {
       if (states[i].unlocked) current = i;
     }
+    return current;
+  }
+
+  /** Пульсирующее кольцо вокруг последнего открытого узла («текущий уровень»). */
+  private highlightCurrent(states: NodeState[], positions: SnakePoint[]): void {
+    const current = this.lastUnlockedIndex(states);
     if (current < 0) return;
     const ring = this.add
       .circle(positions[current].x, positions[current].y, this.ballRadius + 6, 0x000000, 0)

@@ -25,6 +25,7 @@ import {
   GRAVITY_Y,
   MATCH3_AIM_DESCENT_MS,
   MATCH3_AIM_SPAWN_Y,
+  MATCH3_AIM_STEP,
   MATCH3_AIM_Y,
   MATCH3_CLOSE_TOLERANCE,
   MATCH3_CUP_FUNNEL_Y,
@@ -74,6 +75,7 @@ import { loadProgress, markLevelCompleted, markTutorialCompleted, setLastLevel }
 import { startRun, track } from './analytics';
 import { createSnow } from './snow';
 import { fitWorldCamera, visibleWorldBounds } from './viewport';
+import { onRemoteAction, type RemoteAction } from './sber';
 
 /** Кольцо под тоннелем: зазор воронки совпадает с внутренним проёмом кольца. */
 const MATCH3_HOOP: HoopConfig = {
@@ -190,12 +192,17 @@ export class Match3Scene extends Phaser.Scene {
   private aimRadius = BALL_RADIUS;
   /** Цвет, показанный на мяче-прицеле; при сбросе используется именно он. */
   private aimColorIndex = 0;
+  /** Прицел ведётся пультом (влево/вправо) — перестаёт следовать за указателем. */
+  private remoteAimActive = false;
 
   /** Слой соединительных линий близких мячей одного цвета (перерисовка за кадр). */
   private matchLines!: Phaser.GameObjects.Graphics;
 
   /** Экранная кнопка паузы (для тач-устройств, где нет клавиш Esc/P). */
   private pauseButton?: MenuButton;
+  /** Кнопки экрана завершения — для навигации пультом (см. onRemote). */
+  private readonly resultButtons: MenuButton[] = [];
+  private resultFocusIndex = 0;
   /** Подсказка внизу экрана: позиционируется и переносится под видимую область. */
   private hintText?: Phaser.GameObjects.Text;
 
@@ -346,6 +353,10 @@ export class Match3Scene extends Phaser.Scene {
     this.adjacency = new Map();
     this.pendingRemoval = new Map();
     this.respawnQueue = new Map();
+    // Сцена переиспользуется — сбрасываем состояние навигации пультом.
+    this.resultButtons.length = 0;
+    this.resultFocusIndex = 0;
+    this.remoteAimActive = false;
 
     // Уровень/ступень обучения задаёт меню или выбор уровней. Если не задано ничего
     // (первый запуск игры) — ведём в обучение, а после его прохождения — на последний уровень.
@@ -757,7 +768,8 @@ export class Match3Scene extends Phaser.Scene {
       this.gesturePointer && this.gesturePointer.isDown
         ? this.gesturePointer
         : this.input.activePointer;
-    if (!pointer.wasTouch || this.touchDragging) {
+    // Пока прицел ведётся пультом, указатель его не перехватывает (на ТВ нет мыши).
+    if (!this.remoteAimActive && (!pointer.wasTouch || this.touchDragging)) {
       const worldX = view.x + pointer.x / this.cameras.main.zoomX;
       // Мышь ведёт прицел абсолютно (под курсором). На телефоне мяч повторяет
       // движение пальца относительно, сохраняя начальное смещение мяча и пальца.
@@ -852,6 +864,8 @@ export class Match3Scene extends Phaser.Scene {
     keyboard?.on('keydown-SPACE', this.onDropKey);
     keyboard?.on('keydown-ESC', this.onPause);
     keyboard?.on('keydown-P', this.onPause);
+    // Пульт Sber: стрелки/OK/Back (отписка — автоматически при shutdown сцены).
+    onRemoteAction(this, (action) => this.onRemote(action));
     this.events.once('shutdown', () => {
       // Если попытка завершилась выходом (а не победой/переходом) — фиксируем game_over.
       this.trackRunEnd('quit');
@@ -862,6 +876,76 @@ export class Match3Scene extends Phaser.Scene {
       keyboard?.off('keydown-ESC', this.onPause);
       keyboard?.off('keydown-P', this.onPause);
     });
+  }
+
+  /**
+   * Действия пульта: в геймплее влево/вправо ведут мяч-прицел, вниз/OK бросают,
+   * Back — пауза. На экране завершения ввод идёт по кнопкам результата.
+   */
+  private onRemote(action: RemoteAction): void {
+    if (this.won) {
+      this.onResultKey(action);
+      return;
+    }
+    switch (action) {
+      case 'left':
+        this.moveAimBy(-MATCH3_AIM_STEP);
+        break;
+      case 'right':
+        this.moveAimBy(MATCH3_AIM_STEP);
+        break;
+      case 'down':
+      case 'ok':
+        this.dropAimBall();
+        break;
+      case 'back':
+        this.onPause();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Смещает мяч-прицел на dx по горизонтали (в пределах видимой области). */
+  private moveAimBy(dx: number): void {
+    this.remoteAimActive = true;
+    const view = visibleWorldBounds(this);
+    const minX = view.x + this.aimRadius + AIM_EDGE_MARGIN;
+    const maxX = view.x + view.width - this.aimRadius - AIM_EDGE_MARGIN;
+    this.aimX = Phaser.Math.Clamp(this.aimX + dx, minX, maxX);
+    this.aimImage.setPosition(this.aimX, this.aimY);
+  }
+
+  /** Навигация пультом по кнопкам экрана завершения. */
+  private onResultKey(action: RemoteAction): void {
+    if (this.resultButtons.length === 0) return;
+    switch (action) {
+      case 'up':
+      case 'left':
+        this.applyResultFocus(this.resultFocusIndex - 1);
+        break;
+      case 'down':
+      case 'right':
+        this.applyResultFocus(this.resultFocusIndex + 1);
+        break;
+      case 'ok':
+        this.resultButtons[this.resultFocusIndex].activate();
+        break;
+      case 'back':
+        this.goToMenu();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Ставит фокус на кнопку результата index (по кругу) и снимает с остальных. */
+  private applyResultFocus(index: number): void {
+    const count = this.resultButtons.length;
+    if (count === 0) return;
+    const next = (index + count) % count;
+    this.resultButtons.forEach((button, i) => button.setFocused(i === next));
+    this.resultFocusIndex = next;
   }
 
   // --- Возврат улетевших мячей ---
@@ -1178,6 +1262,10 @@ export class Match3Scene extends Phaser.Scene {
     });
     primary.container.setDepth(21);
 
+    // Кнопки экрана итога — для навигации пультом (OK/вверх/вниз/Back).
+    this.resultButtons.length = 0;
+    this.resultButtons.push(primary);
+
     if (content.showMenu) {
       const menu = new MenuButton(this, cx, cy + 86, {
         label: 'В меню',
@@ -1187,7 +1275,9 @@ export class Match3Scene extends Phaser.Scene {
         onClick: () => this.goToMenu(),
       });
       menu.container.setDepth(21);
+      this.resultButtons.push(menu);
     }
+    this.applyResultFocus(0);
   }
 
   /** Текст и главная кнопка экрана завершения (уровень или ступень обучения). */

@@ -13,6 +13,7 @@ import { SNOW_ENABLED_KEY } from './snow';
 import { GAME_VERSION, BUILD_DATE, formatBuildDate } from './version';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
 import { track } from './analytics';
+import { onRemoteAction, type RemoteAction } from './sber';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -50,6 +51,9 @@ const VERSION_COLOR = '#64748b'; // slate-500 — не отвлекает от �
 const VERSION_SEPARATOR = ' · ';
 
 export class SettingsOverlayScene extends Phaser.Scene {
+  /** Переключатель «Снег» — общий для клика и OK пульта. */
+  private toggleSnow?: () => void;
+
   constructor() {
     super('SettingsOverlayScene');
   }
@@ -87,6 +91,21 @@ export class SettingsOverlayScene extends Phaser.Scene {
     this.createVersionLabel(cx, cy);
 
     this.input.keyboard?.on('keydown-ESC', () => this.closeOverlay());
+    onRemoteAction(this, (action) => this.onRemote(action));
+  }
+
+  /** Пульт: OK переключает «Снег», Back закрывает оверлей. */
+  private onRemote(action: RemoteAction): void {
+    switch (action) {
+      case 'ok':
+        this.toggleSnow?.();
+        break;
+      case 'back':
+        this.closeOverlay();
+        break;
+      default:
+        break;
+    }
   }
 
   /** Строка «Снег»: подпись слева и чекбокс справа. */
@@ -126,14 +145,16 @@ export class SettingsOverlayScene extends Phaser.Scene {
     };
     drawCheck();
 
-    box.on('pointerup', () => {
+    // Переключение вынесено в поле: работает и по клику, и по OK пульта.
+    this.toggleSnow = (): void => {
       enabled = !enabled;
       // Мгновенно применяем ко всем экранам (через общий registry) и сохраняем.
       this.registry.set(SNOW_ENABLED_KEY, enabled);
       saveSettings({ version: 1, snow: enabled });
       track('setting_changed', { setting: 'snow', value: enabled });
       drawCheck();
-    });
+    };
+    box.on('pointerup', () => this.toggleSnow?.());
   }
 
   /** Версия и дата сборки внизу панели — чтобы по скриншоту было видно, какой билд у игрока. */

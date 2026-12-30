@@ -10,6 +10,7 @@ import { GAME_WIDTH, GAME_HEIGHT } from './constants';
 import { MenuButton } from './ui/MenuButton';
 import { fitUiCamera, visibleWorldBounds } from './viewport';
 import { track } from './analytics';
+import { onRemoteAction, type RemoteAction } from './sber';
 
 const BACKDROP_COLOR = 0x020617;
 const BACKDROP_ALPHA = 0.65;
@@ -31,6 +32,9 @@ const MENU_OFFSET_Y = 80;
 const GAMEPLAY_SCENE = 'Match3Scene';
 
 export class PauseOverlayScene extends Phaser.Scene {
+  private readonly buttons: MenuButton[] = [];
+  private focusIndex = 0;
+
   constructor() {
     super('PauseOverlayScene');
   }
@@ -77,8 +81,50 @@ export class PauseOverlayScene extends Phaser.Scene {
     });
     menuButton.container.setDepth(1);
 
+    this.setupFocus(continueButton, menuButton);
+
     this.input.keyboard?.on('keydown-ESC', () => this.resumeGame());
     this.input.keyboard?.on('keydown-P', () => this.resumeGame());
+  }
+
+  /** Собирает кнопки в список, ставит фокус на первую и слушает пульт. */
+  private setupFocus(...buttons: MenuButton[]): void {
+    this.buttons.length = 0;
+    this.buttons.push(...buttons);
+    this.applyFocus(0);
+    onRemoteAction(this, (action) => this.onRemote(action));
+  }
+
+  /** Навигация пультом: вверх/вниз — фокус, OK — активация, Back — продолжить. */
+  private onRemote(action: RemoteAction): void {
+    if (this.buttons.length === 0) return;
+    switch (action) {
+      case 'up':
+      case 'left':
+        this.applyFocus(this.focusIndex - 1);
+        break;
+      case 'down':
+      case 'right':
+        this.applyFocus(this.focusIndex + 1);
+        break;
+      case 'ok':
+        this.buttons[this.focusIndex].activate();
+        break;
+      case 'back':
+        this.resumeGame();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Ставит фокус на кнопку index (по кругу) и снимает его с остальных. */
+  private applyFocus(index: number): void {
+    const count = this.buttons.length;
+    if (count === 0) return;
+    const next = (index + count) % count;
+    this.buttons.forEach((button, i) => button.setFocused(i === next));
+    this.focusIndex = next;
   }
 
   /** Снять паузу с геймплея и закрыть оверлей. */
